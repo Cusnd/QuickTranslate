@@ -1,0 +1,301 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.0.0 or v1.0.0-beta.1)'
+        required: true
+        type: string
+      prerelease:
+        description: 'Force mark as pre-release (auto-enabled when tag contains "-")'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build, Test & Publish Release
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Resolve version and release metadata
+        id: meta
+        shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = if ($env:EVENT_NAME -eq 'workflow_dispatch') { $env:INPUT_TAG.Trim() } else { $env:REF_NAME.Trim() }
+
+          if ($tag -notmatch '^v(?<core>\d+\.\d+\.\d+)(?:-(?<pre>[0-9A-Za-z.-]+))?(?:\+(?<build>[0-9A-Za-z.-]+))?$') {
+            throw "Invalid release tag '$tag'. Expected SemVer format like v1.0.0 or v1.0.0-beta.1."
+          }
+
+          $core = $Matches['core']
+          $fullVersion = $tag.Substring(1)
+          $fileVersion = "$core.0"
+          $isPrerelease = ($null -ne $Matches['pre'] -and $Matches['pre'].Length -gt 0) -or ($env:INPUT_PRERELEASE -eq 'true')
+
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "full_version=$fullVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "file_version=$fileVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "is_prerelease=$($isPrerelease.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+          Write-Host "Tag: $tag | Version: $fullVersion | FileVersion: $fileVersion | Pre-release: $isPrerelease"
+
+      - name: Build and run unit tests
+        shell: pwsh
+        env:
+          FULL_VERSION: ${{ steps.meta.outputs.full_version }}
+          FILE_VERSION: ${{ steps.meta.outputs.file_version }}
+          SHORT_SHA: ${{ github.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $infoVersion = "$env:FULL_VERSION+$($env:SHORT_SHA.Substring(0, 7))"
+          dotnet build QuickTranslate.sln -c Release `
+            -p:Version=$env:FULL_VERSION `
+            -p:AssemblyVersion=$env:FILE_VERSION `
+            -p:FileVersion=$env:FILE_VERSION `
+            -p:InformationalVersion=$infoVersion
+
+          dotnet run --project tests/QuickTranslate.Tests -c Release --no-build
+
+      - name: Publish and package release artifacts
+        shell: pwsh
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          FULL_VERSION: ${{ steps.meta.outputs.full_version }}
+          FILE_VERSION: ${{ steps.meta.outputs.file_version }}
+          SHORT_SHA: ${{ github.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $infoVersion = "$env:FULL_VERSION+$($env:SHORT_SHA.Substring(0, 7))"
+          $stagingRoot = Join-Path $env:RUNNER_TEMP 'qt-release-staging'
+          $artifactsDir = Join-Path $env:RUNNER_TEMP 'qt-release-artifacts'
+
+          if (Test-Path $stagingRoot) { Remove-Item -Recurse -Force $stagingRoot }
+          if (Test-Path $artifactsDir) { Remove-Item -Recurse -Force $artifactsDir }
+          New-Item -ItemType Directory -Path $artifactsDir | Out-Null
+          "ARTIFACTS_DIR=$artifactsDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+          function Invoke-PackageEdition {
+            param(
+              [Parameter(Mandatory)][string]$Edition,
+              [Parameter(Mandatory)][bool]$SelfContained,
+              [Parameter(Mandatory)][bool]$SingleFile
+            )
+
+            $stageDir = Join-Path $stagingRoot "$Edition\QuickTranslate"
+            New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
+
+            $publishArgs = @(
+              'publish', 'src/QuickTranslate/QuickTranslate.csproj',
+              '-c', 'Release',
+              '-r', 'win-x64',
+              '--self-contained', ($SelfContained.ToString().ToLowerInvariant()),
+              '-p:DebugType=none',
+              '-p:DebugSymbols=false',
+              "-p:Version=$env:FULL_VERSION",
+              "-p:AssemblyVersion=$env:FILE_VERSION",
+              "-p:FileVersion=$env:FILE_VERSION",
+              "-p:InformationalVersion=$infoVersion",
+              '-o', $stageDir
+            )
+
+            if ($SingleFile) {
+              $publishArgs += @(
+                '-p:PublishSingleFile=true',
+                '-p:IncludeNativeLibrariesForSelfExtract=true'
+              )
+            }
+
+            & dotnet @publishArgs
+            if ($LASTEXITCODE -ne 0) {
+              throw "dotnet publish failed for edition '$Edition'."
+            }
+
+            if (Test-Path 'docs/使用说明.txt') {
+              Copy-Item -Path 'docs/使用说明.txt' -Destination (Join-Path $stageDir '使用说明.txt') -Force
+            }
+            if (Test-Path 'LICENSE') {
+              Copy-Item -Path 'LICENSE' -Destination (Join-Path $stageDir 'LICENSE') -Force
+            }
+
+            # Guard against accidental config, secrets, or PDB leakage
+            $forbidden = Get-ChildItem -Path $stageDir -Recurse -File | Where-Object {
+              $_.Name -ieq 'config.json' -or $_.Name -ilike '.env*' -or $_.Extension -ieq '.pdb'
+            }
+            if ($forbidden) {
+              throw "Forbidden files found in $Edition package: $($forbidden.FullName -join ', ')"
+            }
+
+            $zipName = "QuickTranslate-$($env:TAG)-win-x64-$Edition.zip"
+            $zipPath = Join-Path $artifactsDir $zipName
+            Compress-Archive -Path $stageDir -DestinationPath $zipPath -CompressionLevel Optimal
+            Write-Host "Created $zipName ($([Math]::Round((Get-Item $zipPath).Length / 1MB, 2)) MB)"
+          }
+
+          Invoke-PackageEdition -Edition 'standalone' -SelfContained $true -SingleFile $true
+          Invoke-PackageEdition -Edition 'framework-dependent' -SelfContained $false -SingleFile $false
+
+          # Generate SHA256SUMS.txt (UTF-8 without BOM)
+          $checksumLines = Get-ChildItem -Path $artifactsDir -Filter '*.zip' | Sort-Object Name | ForEach-Object {
+            $hash = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)"
+          }
+          $checksumPath = Join-Path $artifactsDir 'SHA256SUMS.txt'
+          [System.IO.File]::WriteAllText(
+            $checksumPath,
+            ($checksumLines -join "`n") + "`n",
+            [System.Text.UTF8Encoding]::new($false)
+          )
+          Get-Content $checksumPath
+
+      - name: Extract release notes from CHANGELOG.md
+        id: notes
+        shell: pwsh
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          FULL_VERSION: ${{ steps.meta.outputs.full_version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $hasNotes = $false
+          $notesFile = Join-Path $env:ARTIFACTS_DIR 'RELEASE_NOTES.md'
+
+          if (Test-Path 'CHANGELOG.md') {
+            $lines = Get-Content -Path 'CHANGELOG.md' -Encoding utf8
+            $escapedFull = [regex]::Escape($env:FULL_VERSION)
+            $escapedTag = [regex]::Escape($env:TAG)
+            $headerPattern = "^##\s+\[?(?:$escapedFull|$escapedTag)\]?(?:\s+-\s+.*)?\s*$"
+
+            $capturing = $false
+            $captured = [System.Collections.Generic.List[string]]::new()
+
+            foreach ($line in $lines) {
+              if (-not $capturing) {
+                if ($line -match $headerPattern) {
+                  $capturing = $true
+                }
+                continue
+              }
+
+              if ($line -match '^##\s+') {
+                break
+              }
+              $captured.Add($line)
+            }
+
+            $body = ($captured -join "`n").Trim()
+            if (-not [string]::IsNullOrWhiteSpace($body)) {
+              $downloadGuide = @(
+                '',
+                '---',
+                '',
+                '### 下载说明 / Downloads',
+                '',
+                "- ``QuickTranslate-$($env:TAG)-win-x64-standalone.zip``：免安装单文件版（推荐，无需额外安装 .NET 运行库）",
+                "- ``QuickTranslate-$($env:TAG)-win-x64-framework-dependent.zip``：轻量便携版（需安装 .NET 8 Windows Desktop Runtime x64）",
+                '- `SHA256SUMS.txt`：压缩包 SHA-256 校验值'
+              ) -join "`n"
+              [System.IO.File]::WriteAllText(
+                $notesFile,
+                $body + "`n" + $downloadGuide + "`n",
+                [System.Text.UTF8Encoding]::new($false)
+              )
+              $hasNotes = $true
+              Write-Host "Extracted release notes for $($env:TAG) from CHANGELOG.md."
+            }
+            else {
+              Write-Host "No matching section for $($env:TAG) in CHANGELOG.md; will fall back to GitHub auto-generated release notes."
+            }
+          }
+
+          "has_changelog_notes=$($hasNotes.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "notes_file=$notesFile" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          IS_PRERELEASE: ${{ steps.meta.outputs.is_prerelease }}
+          HAS_CHANGELOG_NOTES: ${{ steps.notes.outputs.has_changelog_notes }}
+          NOTES_FILE: ${{ steps.notes.outputs.notes_file }}
+          TARGET_SHA: ${{ github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $assets = @(
+            (Join-Path $env:ARTIFACTS_DIR "QuickTranslate-$($env:TAG)-win-x64-standalone.zip"),
+            (Join-Path $env:ARTIFACTS_DIR "QuickTranslate-$($env:TAG)-win-x64-framework-dependent.zip"),
+            (Join-Path $env:ARTIFACTS_DIR 'SHA256SUMS.txt')
+          )
+
+          $releaseExists = $false
+          try {
+            gh release view $env:TAG *> $null
+            if ($LASTEXITCODE -eq 0) { $releaseExists = $true }
+          }
+          catch {
+            $releaseExists = $false
+          }
+
+          if ($releaseExists) {
+            Write-Host "Release $($env:TAG) already exists; updating assets and notes..."
+            gh release upload $env:TAG @assets --clobber
+            if ($LASTEXITCODE -ne 0) { throw 'gh release upload failed.' }
+
+            $editArgs = @('release', 'edit', $env:TAG, '--title', "QuickTranslate $($env:TAG)")
+            if ($env:HAS_CHANGELOG_NOTES -eq 'true') {
+              $editArgs += @('--notes-file', $env:NOTES_FILE)
+            }
+            if ($env:IS_PRERELEASE -eq 'true') {
+              $editArgs += '--prerelease'
+            }
+            else {
+              $editArgs += '--prerelease=false'
+            }
+            & gh @editArgs
+            if ($LASTEXITCODE -ne 0) { throw 'gh release edit failed.' }
+          }
+          else {
+            $createArgs = @('release', 'create', $env:TAG) + $assets + @('--title', "QuickTranslate $($env:TAG)")
+            if ($env:EVENT_NAME -eq 'workflow_dispatch') {
+              $createArgs += @('--target', $env:TARGET_SHA)
+            }
+            else {
+              $createArgs += '--verify-tag'
+            }
+            if ($env:IS_PRERELEASE -eq 'true') {
+              $createArgs += '--prerelease'
+            }
+            if ($env:HAS_CHANGELOG_NOTES -eq 'true') {
+              $createArgs += @('--notes-file', $env:NOTES_FILE)
+            }
+            else {
+              $createArgs += '--generate-notes'
+            }
+
+            & gh @createArgs
+            if ($LASTEXITCODE -ne 0) { throw 'gh release create failed.' }
+          }

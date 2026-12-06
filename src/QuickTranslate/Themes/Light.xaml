@@ -1,0 +1,38 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:po="http://schemas.microsoft.com/winfx/2006/xaml/presentation/options">
+    <SolidColorBrush x:Key="Ink" Color="#181E2C" po:Freeze="True"/>
+    <SolidColorBrush x:Key="Muted" Color="#5B657C" po:Freeze="True"/>
+    <SolidColorBrush x:Key="PlaceholderInk" Color="#7B859C" po:Freeze="True"/>
+    <SolidColorBrush x:Key="Accent" Color="#3362DB" po:Freeze="True"/>
+    <SolidColorBrush x:Key="ReadyDot" Color="#10B981" po:Freeze="True"/>
+    <SolidColorBrush x:Key="ErrorInk" Color="#D13448" po:Freeze="True"/>
+    <SolidColorBrush x:Key="WindowBackground" Color="#F5F7FB" po:Freeze="True"/>
+    <SolidColorBrush x:Key="PopupSurface" Color="#FFFFFF" po:Freeze="True"/>
+    <SolidColorBrush x:Key="PopupBorderTop" Color="#D5DCE8" po:Freeze="True"/>
+    <SolidColorBrush x:Key="PopupBorderBottom" Color="#BFC9DC" po:Freeze="True"/>
+    <SolidColorBrush x:Key="DividerBrush" Color="#E6EAF2" po:Freeze="True"/>
+    <SolidColorBrush x:Key="FieldBackground" Color="#FFFFFF" po:Freeze="True"/>
+    <SolidColorBrush x:Key="FieldBorder" Color="#CFD6E4" po:Freeze="True"/>
+    <SolidColorBrush x:Key="FieldSelection" Color="#C7DBFF" po:Freeze="True"/>
+    <SolidColorBrush x:Key="DropdownBackground" Color="#FFFFFF" po:Freeze="True"/>
+    <SolidColorBrush x:Key="DropdownBorder" Color="#C5CEE0" po:Freeze="True"/>
+    <SolidColorBrush x:Key="DropdownItemHover" Color="#EEF2FA" po:Freeze="True"/>
+    <SolidColorBrush x:Key="DropdownItemSelected" Color="#E1EAFC" po:Freeze="True"/>
+    <SolidColorBrush x:Key="BadgeBackground" Color="#E9EEF7" po:Freeze="True"/>
+    <SolidColorBrush x:Key="BadgeBorder" Color="#DCE3F0" po:Freeze="True"/>
+    <SolidColorBrush x:Key="ButtonBackground" Color="#EEF1F8" po:Freeze="True"/>
+    <SolidColorBrush x:Key="ButtonBorder" Color="#D0D7E5" po:Freeze="True"/>
+    <SolidColorBrush x:Key="ButtonHoverBackground" Color="#E3E8F4" po:Freeze="True"/>
+    <SolidColorBrush x:Key="ButtonHoverBorder" Color="#B6C2DA" po:Freeze="True"/>
+    <SolidColorBrush x:Key="ButtonPressedBackground" Color="#D5DDF0" po:Freeze="True"/>
+    <SolidColorBrush x:Key="PrimaryButtonBackground" Color="#3362DB" po:Freeze="True"/>
+    <SolidColorBrush x:Key="PrimaryButtonForeground" Color="#FFFFFF" po:Freeze="True"/>
+    <SolidColorBrush x:Key="PrimaryButtonBorder" Color="#2B56C6" po:Freeze="True"/>
+    <SolidColorBrush x:Key="PrimaryButtonHoverBackground" Color="#2A57CC" po:Freeze="True"/>
+    <SolidColorBrush x:Key="PrimaryButtonHoverBorder" Color="#234AB3" po:Freeze="True"/>
+    <SolidColorBrush x:Key="PrimaryButtonPressedBackground" Color="#2149B3" po:Freeze="True"/>
+    <SolidColorBrush x:Key="ScrollThumbBrush" Color="#475B657C" po:Freeze="True"/>
+    <SolidColorBrush x:Key="ScrollThumbHoverBrush" Color="#8C5B657C" po:Freeze="True"/>
+    <SolidColorBrush x:Key="ScrollThumbDragBrush" Color="#D93362DB" po:Freeze="True"/>
+</ResourceDictionary>

@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  pull_request:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build & Test (Windows x64)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Build solution (Release)
+        shell: pwsh
+        run: dotnet build QuickTranslate.sln -c Release
+
+      - name: Run unit tests
+        shell: pwsh
+        run: dotnet run --project tests/QuickTranslate.Tests -c Release --no-build
+
+      - name: Verify clean publish output
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $outDir = Join-Path $env:RUNNER_TEMP 'quicktranslate-ci-publish'
+          dotnet publish src/QuickTranslate/QuickTranslate.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained false `
+            -p:DebugType=none `
+            -p:DebugSymbols=false `
+            -o $outDir
+
+          if (-not (Test-Path (Join-Path $outDir 'QuickTranslate.exe'))) {
+            throw 'QuickTranslate.exe was not produced.'
+          }
+
+          $forbidden = Get-ChildItem -Path $outDir -Recurse -File | Where-Object {
+            $_.Name -ieq 'config.json' -or $_.Name -ilike '.env*'
+          }
+          if ($forbidden) {
+            throw "Unexpected secret/config file in publish output: $($forbidden.FullName -join ', ')"
+          }

@@ -1,0 +1,10 @@
+bin/
+obj/
+dist/
+dist-backups/
+release/
+config.json
+.vs/
+*.user
+.env*
+!.env.example

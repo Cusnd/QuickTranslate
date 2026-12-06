@@ -1,0 +1,111 @@
+<Window x:Class="QuickTranslate.SettingsWindow" x:ClassModifier="internal"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="QuickTranslate 设置" Width="550" Height="680" MinWidth="410" MinHeight="330" ShowInTaskbar="True"
+    WindowStartupLocation="CenterScreen" Background="{DynamicResource WindowBackground}" FontFamily="{StaticResource UIFont}" FontSize="14">
+  <Window.Resources>
+    <Style x:Key="LabelStyle" TargetType="Label">
+      <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
+      <Setter Property="Padding" Value="0"/>
+      <Setter Property="Margin" Value="0,10,0,5"/>
+      <Setter Property="FontSize" Value="13"/>
+    </Style>
+  </Window.Resources>
+  <DockPanel Margin="24,8,24,18">
+    <StackPanel DockPanel.Dock="Bottom">
+      <TextBlock x:Name="ErrorText" Foreground="{DynamicResource ErrorInk}" TextWrapping="Wrap" Margin="0,6,0,2"
+                 AutomationProperties.LiveSetting="Polite"/>
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,6,0,0">
+        <Button Content="取消" IsCancel="True" Click="Cancel" MinWidth="68"/>
+        <Button x:Name="SaveButton" Click="Save" MinWidth="72" Margin="8,0,0,0" Style="{StaticResource PrimaryButton}">
+          <TextBlock Text="保存" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+        </Button>
+      </StackPanel>
+    </StackPanel>
+    <ScrollViewer x:Name="SettingsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <StackPanel Margin="0,0,12,0">
+        <Grid>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="3*"/><ColumnDefinition Width="2*" MinWidth="164"/></Grid.ColumnDefinitions>
+          <StackPanel Margin="0,0,8,0">
+            <Label Content="全局快捷键" Target="{Binding ElementName=Recorder}" Style="{StaticResource LabelStyle}"/>
+            <TextBox x:Name="Recorder" IsReadOnly="True" IsReadOnlyCaretVisible="False" Cursor="Hand"
+                     ToolTip="点击后按下新的组合键" GotKeyboardFocus="BeginRecord" LostKeyboardFocus="EndRecord"
+                     PreviewKeyDown="RecordKey" PreviewMouseLeftButtonDown="RecordClick"/>
+          </StackPanel>
+          <StackPanel Grid.Column="1">
+            <Label Content="外观主题" Target="{Binding ElementName=ThemeField}" Style="{StaticResource LabelStyle}"/>
+            <ComboBox x:Name="ThemeField" SelectedValuePath="Tag" SelectionChanged="OnThemeSelectionChanged">
+              <ComboBoxItem Tag="system" Content="跟随系统（默认）"/>
+              <ComboBoxItem Tag="light" Content="浅色"/>
+              <ComboBoxItem Tag="dark" Content="深色"/>
+            </ComboBox>
+          </StackPanel>
+        </Grid>
+        <Grid Margin="0,12,0,5">
+          <Label Content="系统提示词" Target="{Binding ElementName=Prompt}" Style="{StaticResource LabelStyle}" Margin="0" VerticalAlignment="Center"/>
+          <Button Content="恢复默认提示词" HorizontalAlignment="Right" FontSize="12" Padding="8,3" Click="ResetPrompt"/>
+        </Grid>
+        <TextBox x:Name="Prompt" AcceptsReturn="True" TextWrapping="Wrap" Height="100" Padding="9,6,12,6" VerticalScrollBarVisibility="Auto"/>
+        <Grid>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="3*"/><ColumnDefinition Width="2*" MinWidth="164"/></Grid.ColumnDefinitions>
+          <StackPanel Margin="0,0,8,0">
+            <Label Content="模型" Target="{Binding ElementName=ModelField}" Style="{StaticResource LabelStyle}"/>
+            <TextBox x:Name="ModelField"/>
+          </StackPanel>
+          <StackPanel Grid.Column="1">
+            <Label Content="推理强度" Target="{Binding ElementName=ReasoningField}" Style="{StaticResource LabelStyle}"/>
+            <ComboBox x:Name="ReasoningField" SelectedValuePath="Tag">
+              <ComboBoxItem Tag="none" Content="关闭（最快，默认）"/>
+              <ComboBoxItem Tag="low" Content="低"/>
+              <ComboBoxItem Tag="high" Content="高"/>
+              <ComboBoxItem Tag="max" Content="最高"/>
+              <ComboBoxItem Tag="" Content="跟随服务端默认"/>
+            </ComboBox>
+          </StackPanel>
+        </Grid>
+        <Grid>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+          <StackPanel Margin="0,0,8,0">
+            <Label Content="Temperature" Target="{Binding ElementName=TempField}" Style="{StaticResource LabelStyle}"/>
+            <TextBox x:Name="TempField"/>
+          </StackPanel>
+          <StackPanel Grid.Column="1">
+            <Label Content="粘贴延迟（毫秒）" Target="{Binding ElementName=DelayField}" Style="{StaticResource LabelStyle}"/>
+            <TextBox x:Name="DelayField"/>
+          </StackPanel>
+        </Grid>
+        <Grid>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="3*"/><ColumnDefinition Width="2*" MinWidth="164"/></Grid.ColumnDefinitions>
+          <StackPanel Margin="0,0,8,0">
+            <Label Content="API Base URL" Target="{Binding ElementName=UrlField}" Style="{StaticResource LabelStyle}"/>
+            <TextBox x:Name="UrlField"/>
+          </StackPanel>
+          <StackPanel Grid.Column="1">
+            <Label Content="API Key 来源" Target="{Binding ElementName=KeySourceField}" Style="{StaticResource LabelStyle}"/>
+            <ComboBox x:Name="KeySourceField" SelectedValuePath="Tag" SelectionChanged="OnKeySourceChanged">
+              <ComboBoxItem Tag="direct" Content="直接填写 API Key"/>
+              <ComboBoxItem Tag="env" Content="从 .env 文件读取"/>
+            </ComboBox>
+          </StackPanel>
+        </Grid>
+        <StackPanel x:Name="DirectKeyPanel" Visibility="Collapsed">
+          <Label x:Name="ApiKeyLabel" Content="API Key" Target="{Binding ElementName=ApiKeyPasswordBox}" Style="{StaticResource LabelStyle}"/>
+          <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <PasswordBox x:Name="ApiKeyPasswordBox" PasswordChanged="OnDirectKeyChanged"/>
+            <TextBox x:Name="ApiKeyVisibleBox" Visibility="Collapsed" IsUndoEnabled="False" TextChanged="OnDirectKeyChanged"/>
+            <Button x:Name="RevealKeyButton" Grid.Column="1" Content="显示" Margin="6,0,0,0" Padding="10,6" Click="ToggleRevealKey"/>
+          </Grid>
+        </StackPanel>
+        <StackPanel x:Name="EnvPathPanel">
+          <Label Content=".env.local 路径（留空使用桌面）" Target="{Binding ElementName=PathField}" Style="{StaticResource LabelStyle}"/>
+          <TextBox x:Name="PathField" TextChanged="RefreshKey"/>
+        </StackPanel>
+        <Border Background="{DynamicResource BadgeBackground}" BorderBrush="{DynamicResource BadgeBorder}" BorderThickness="1"
+                CornerRadius="4" HorizontalAlignment="Left" Margin="0,5,0,0" Padding="7,3">
+          <TextBlock x:Name="KeyStatus" FontSize="12" Foreground="{DynamicResource Muted}"/>
+        </Border>
+        <CheckBox x:Name="AutoStart" Content="开机自启" Foreground="{DynamicResource Ink}" Margin="0,16,0,3"/>
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</Window>
