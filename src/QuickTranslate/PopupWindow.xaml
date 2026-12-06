@@ -2,22 +2,46 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="clr-namespace:QuickTranslate.Windows"
+    xmlns:qt="clr-namespace:QuickTranslate"
     Title="QuickTranslate" WindowStyle="None" ResizeMode="NoResize" AllowsTransparency="True"
-    ShowInTaskbar="False" ShowActivated="False" Topmost="True" Background="Transparent" Width="396" Height="300"
+    ShowInTaskbar="False" ShowActivated="False" Topmost="True" Background="Transparent" Height="320"
     WindowStartupLocation="Manual" FontFamily="{StaticResource UIFont}" FontSize="13"
     UseLayoutRounding="True" SnapsToDevicePixels="True"
     TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Grayscale"
     PreviewKeyDown="OnKey" PreviewKeyUp="OnKeyUp" Deactivated="OnDeactivated">
   <Window.Resources>
-    <Style x:Key="MotionButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+    <Style x:Key="PillActionButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Background" Value="{DynamicResource PillButtonBackground}"/>
+      <Setter Property="Foreground" Value="{DynamicResource PillButtonForeground}"/>
+      <Setter Property="BorderBrush" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Height" Value="24"/>
+      <Setter Property="Padding" Value="9,0"/>
+      <Setter Property="FontSize" Value="11.5"/>
+      <Setter Property="FontWeight" Value="Medium"/>
       <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
-        <Border x:Name="Frame" CornerRadius="6" Background="{TemplateBinding Background}"
-                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" Padding="{TemplateBinding Padding}">
+        <Border x:Name="Frame" CornerRadius="12" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
           <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
         </Border>
         <ControlTemplate.Triggers>
-          <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Frame" Property="Opacity" Value=".42"/></Trigger>
+          <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Frame" Property="Opacity" Value=".36"/></Trigger>
         </ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style x:Key="EnterCueButtonStyle" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Background" Value="{DynamicResource CueBackground}"/>
+      <Setter Property="Foreground" Value="{DynamicResource CueForeground}"/>
+      <Setter Property="BorderBrush" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Height" Value="22"/>
+      <Setter Property="MinWidth" Value="60"/>
+      <Setter Property="Padding" Value="7,0"/>
+      <Setter Property="FontSize" Value="11"/>
+      <Setter Property="FontWeight" Value="Medium"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+        <Border x:Name="Frame" CornerRadius="6" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+          <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center"/>
+        </Border>
       </ControlTemplate></Setter.Value></Setter>
     </Style>
   </Window.Resources>
@@ -26,17 +50,56 @@
     <local:ShadowNineSlice x:Name="CardShell" IsHitTestVisible="False"/>
     <Grid x:Name="CardStage" Margin="{x:Static local:ShadowNineSlice.Gutter}" SizeChanged="OnAvailableSizeChanged">
       <Grid>
-        <Grid.Clip><RectangleGeometry x:Name="ContentClip" RadiusX="11" RadiusY="11"/></Grid.Clip>
+        <Grid.Clip><RectangleGeometry x:Name="ContentClip" RadiusX="21.5" RadiusY="21.5"/></Grid.Clip>
         <Grid x:Name="CardLayout" VerticalAlignment="Top" SizeChanged="OnContentSizeChanged">
-          <Grid x:Name="CardContent" Margin="12,9">
-            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-          <Grid x:Name="SourceRow" SizeChanged="OnAvailableSizeChanged">
-            <TextBox x:Name="SourceBox" AutomationProperties.Name="原文" MinLines="1" MaxLines="4" AcceptsReturn="True"
-                     TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontSize="13.5" Background="{DynamicResource PopupSurface}"
-                     BorderThickness="0" Padding="0,1,8,1" TextChanged="OnSourceChanged"/>
-            <TextBlock x:Name="Hint" Text="输入想说的话，Enter 翻译…" Margin="1,1,0,0" FontSize="13.5"
-                       Foreground="{DynamicResource PlaceholderInk}" IsHitTestVisible="False"/>
-          </Grid>
+          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+          <Border x:Name="SourceRow" Background="{DynamicResource PopupSurface}" Padding="16,9.5,14,12.5" SizeChanged="OnAvailableSizeChanged">
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <qt:PulseIndicator x:Name="LeadIndicator" Width="12" Height="12" Margin="-3,6.5,5,0" VerticalAlignment="Top" IsHitTestVisible="False">
+                <Ellipse x:Name="LeadHalo" Width="12" Height="12" Fill="{DynamicResource TransparentBrush}"/>
+                <Ellipse x:Name="LeadDot" Width="6" Height="6" Fill="{DynamicResource LeadDotIdle}"/>
+              </qt:PulseIndicator>
+              <Grid x:Name="SourceEditor" Grid.Column="1" MinHeight="23.5">
+                <TextBox x:Name="SourceBox" AutomationProperties.Name="原文" MinLines="1" MaxLines="4"
+                         AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontSize="14"
+                         TextBlock.LineStackingStrategy="BlockLineHeight" TextBlock.LineHeight="21.3"
+                         Background="{DynamicResource PopupSurface}" Foreground="{DynamicResource Ink}"
+                         BorderThickness="0" Padding="0,0,8,0" TextChanged="OnSourceChanged"/>
+                <TextBlock x:Name="Hint" Text="输入想说的话…" Margin="2,0,0,0" FontSize="14"
+                           LineStackingStrategy="BlockLineHeight" LineHeight="21.3"
+                           Foreground="{DynamicResource PlaceholderInk}" IsHitTestVisible="False"/>
+              </Grid>
+              <!-- Keep the cue's rounded height when its column releases its width. -->
+              <Grid Grid.Column="2" MinHeight="22" Margin="0,1.5,0,0" VerticalAlignment="Top">
+                <Button x:Name="EnterCueButton" Style="{StaticResource EnterCueButtonStyle}"
+                        AutomationProperties.Name="按 Enter 翻译"
+                        Click="OnEnterCueClick" Focusable="False" VerticalAlignment="Top" Margin="8,0,0,0"
+                        ToolTip="按 Enter 翻译" RenderTransformOrigin="1,0.5">
+                  <Button.RenderTransform><ScaleTransform x:Name="EnterCueScale" ScaleX="1" ScaleY="1"/></Button.RenderTransform>
+                  <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <Viewbox Width="11" Height="11" Margin="0,0,4,0" VerticalAlignment="Center">
+                      <Canvas Width="16" Height="16">
+                        <Path Data="M 12.5,3.5 L 12.5,7.5 A 2,2 0 0 1 10.5,9.5 L 3.5,9.5 M 6,7 L 3.5,9.5 L 6,12"
+                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                      </Canvas>
+                    </Viewbox>
+                    <TextBlock x:Name="EnterCueIdleText" Grid.Column="1" Text="Enter" VerticalAlignment="Center" Margin="0,0,2.25,1"
+                               Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                    <TextBlock x:Name="EnterCueActiveText" Grid.Column="1" Text="翻译" VerticalAlignment="Center" Margin="0,0,0,1"
+                               Visibility="Collapsed"
+                               Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                  </Grid>
+                </Button>
+              </Grid>
+            </Grid>
+          </Border>
           <ScrollViewer x:Name="PreviewHost" Grid.Row="1" Visibility="Collapsed" ClipToBounds="True"
                         Focusable="False" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <Grid x:Name="PreviewPanel" VerticalAlignment="Top">
@@ -44,33 +107,89 @@
                 <TranslateTransform x:Name="PreviewSlide" Y="0"/>
               </Grid.RenderTransform>
               <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-              <Border x:Name="Divider" Height="1" Margin="0,6,0,6" Background="{DynamicResource DividerBrush}" SnapsToDevicePixels="True"/>
-              <StackPanel x:Name="PreviewBody" Grid.Row="1">
-              <TextBox x:Name="PreviewBox" AutomationProperties.Name="英文译文" MinLines="1" MaxHeight="130"
-                       Visibility="Collapsed" IsReadOnly="True" IsUndoEnabled="False" Focusable="False" IsTabStop="False" Cursor="Arrow"
-                       AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontSize="13.5"
-                       Background="{DynamicResource PopupSurface}" Padding="0,1,8,1" BorderThickness="0"/>
-              <Grid x:Name="ActionsRow" Margin="0">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                <Grid VerticalAlignment="Center" Margin="0,0,8,0">
-                  <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                  <Ellipse x:Name="StatusDot" Width="6" Height="6" Margin="0,0,6,0" VerticalAlignment="Center"
-                           Fill="{DynamicResource Accent}"/>
-                  <TextBlock x:Name="Status" Grid.Column="1" TextWrapping="Wrap" VerticalAlignment="Center"
-                             Foreground="{DynamicResource Muted}" FontSize="11.5" AutomationProperties.LiveSetting="Polite"/>
-                </Grid>
-                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                  <Button x:Name="RetryButton" Style="{StaticResource MotionButton}" Content="重试" Click="Retry" Focusable="False" Padding="8,2.5" FontSize="11.5" ToolTip="Ctrl+R"/>
-                  <Button x:Name="CopyButton" Style="{StaticResource MotionButton}" Content="仅复制" Click="CopyOnly" IsEnabled="False" Focusable="False"
-                          Padding="8,2.5" Margin="5,0,0,0" FontSize="11.5"/>
-                </StackPanel>
+              <Grid x:Name="DividerHost" Height="1" ClipToBounds="True" SnapsToDevicePixels="True">
+                <Border x:Name="Divider" Height="1" Background="{DynamicResource DividerBrush}" SnapsToDevicePixels="True"/>
+                <qt:ShimmerLayer x:Name="ShimmerSlide" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False">
+                  <Rectangle x:Name="ShimmerBar" Height="1" Width="160" Opacity="0"/>
+                </qt:ShimmerLayer>
               </Grid>
-              </StackPanel>
+              <Border x:Name="PreviewBody" Grid.Row="1" Background="{DynamicResource PopupPreviewSurface}">
+                <StackPanel>
+                  <Border x:Name="ResultWrap" Padding="14,10,16,6" Visibility="Collapsed">
+                    <Grid ClipToBounds="True">
+                      <TextBox x:Name="PreviewBox" AutomationProperties.Name="英文译文" MinLines="1" MaxHeight="{x:Static qt:PopupWindow.PreviewHeightLimit}"
+                               Visibility="Collapsed" IsReadOnly="True" IsUndoEnabled="False" Focusable="False" IsTabStop="False" Cursor="Arrow"
+                               AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontSize="14"
+                               TextBlock.LineStackingStrategy="BlockLineHeight" TextBlock.LineHeight="21.8"
+                               Background="{DynamicResource PopupPreviewSurface}" Foreground="{DynamicResource PreviewInk}"
+                               Padding="0,0,12,0" BorderThickness="0"/>
+                      <Rectangle x:Name="StreamingCursor" Width="2" Height="14" RadiusX="1" RadiusY="1"
+                                 HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False"
+                                 Fill="{DynamicResource Accent}" Visibility="Collapsed">
+                        <Rectangle.RenderTransform><TranslateTransform x:Name="CursorTranslate"/></Rectangle.RenderTransform>
+                      </Rectangle>
+                    </Grid>
+                  </Border>
+                  <Grid x:Name="ActionsRow" Margin="16,5,12,10">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <Grid VerticalAlignment="Center" Margin="0,0,8,0">
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                      <qt:PulseIndicator x:Name="StatusIndicator" Width="12" Height="12" Margin="-3,0,4,0" VerticalAlignment="Center" IsHitTestVisible="False">
+                        <Ellipse x:Name="StatusHalo" Width="12" Height="12" Fill="{DynamicResource TransparentBrush}"/>
+                        <Ellipse x:Name="StatusDot" Width="6" Height="6" Fill="{DynamicResource Muted}"/>
+                      </qt:PulseIndicator>
+                      <Grid Grid.Column="1" VerticalAlignment="Center">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                        <TextBlock x:Name="Status" Grid.ColumnSpan="2" TextWrapping="Wrap" VerticalAlignment="Center"
+                                   Margin="0,0,0,1.2" Foreground="{DynamicResource Muted}" FontSize="11.5" AutomationProperties.LiveSetting="Polite"/>
+                        <Border x:Name="StatusKeycap" Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                Height="20" Margin="6,0,0,0" Padding="6,0" CornerRadius="5" Visibility="Collapsed"
+                                Background="{DynamicResource KbdBackground}">
+                          <TextBlock x:Name="StatusKeycapText" FontSize="10.5" FontWeight="Medium"
+                                     VerticalAlignment="Center" Margin="0,0,0,1"
+                                     Foreground="{DynamicResource KbdForeground}"/>
+                        </Border>
+                      </Grid>
+                    </Grid>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                      <Button x:Name="RetryButton" Style="{StaticResource PillActionButton}" AutomationProperties.Name="重试"
+                              Click="Retry" Focusable="False" ToolTip="Ctrl+R">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                          <Viewbox Width="12" Height="12" Margin="0,0,4,0" VerticalAlignment="Center">
+                            <Canvas Width="16" Height="16">
+                              <Path Data="M 13,8 A 5,5 0 1 1 11.65,4.58 M 13,3.2 L 13,5.8 L 10.4,5.8"
+                                    Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                    StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                            </Canvas>
+                          </Viewbox>
+                          <TextBlock Text="重试" VerticalAlignment="Center" Margin="0,0,0,1.2"
+                                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                        </StackPanel>
+                      </Button>
+                      <Button x:Name="CopyButton" Style="{StaticResource PillActionButton}" AutomationProperties.Name="复制"
+                              Click="CopyOnly" IsEnabled="False" Focusable="False"
+                              Margin="4,0,0,0" ToolTip="仅复制到剪贴板">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                          <Viewbox Width="12" Height="12" Margin="0,0,4,0" VerticalAlignment="Center">
+                            <Canvas Width="16" Height="16">
+                              <Path Data="M 7.1,5.5 L 11.4,5.5 A 1.6,1.6 0 0 1 13,7.1 L 13,11.4 A 1.6,1.6 0 0 1 11.4,13 L 7.1,13 A 1.6,1.6 0 0 1 5.5,11.4 L 5.5,7.1 A 1.6,1.6 0 0 1 7.1,5.5 Z M 3.5,10.5 L 3,10.5 A 1.5,1.5 0 0 1 1.5,9 L 1.5,3 A 1.5,1.5 0 0 1 3,1.5 L 9,1.5 A 1.5,1.5 0 0 1 10.5,3 L 10.5,3.5"
+                                    Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                    StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                            </Canvas>
+                          </Viewbox>
+                          <TextBlock Text="复制" VerticalAlignment="Center" Margin="0,0,0,1.2"
+                                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                        </StackPanel>
+                      </Button>
+                    </StackPanel>
+                  </Grid>
+                </StackPanel>
+              </Border>
             </Grid>
           </ScrollViewer>
-          </Grid>
         </Grid>
       </Grid>
     </Grid>
+    <local:CardRimOverlay x:Name="CardRim" IsHitTestVisible="False"/>
   </Grid>
 </Window>

@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Media;
 using QuickTranslate.Core;
 using QuickTranslate.Windows;
 
@@ -52,25 +53,59 @@ internal static partial class Program
         Check(!compact.OpensUpward && compact.Bounds.Width == work.Width && compact.Bounds.Bottom == work.Bottom);
         var tiny = PopupBoundsCalculator.PlaceCanvas(new(4, 3), new(0, 0, 10, 6), size, 15);
         Check(tiny.Bounds.Height > 0 && new Rectangle(0, 0, 10, 6).Contains(tiny.Bounds));
+
+        // A 1366 × 768 display with a 40-pixel taskbar, above and left of the primary display.
+        var laptop = new Rectangle(-1366, -728, 1366, 728);
+        foreach (double scale in new[] { 1.25, 1.5 })
+        {
+            int Pixels(double dips) => (int)Math.Round(dips * scale);
+            var maxBody = new System.Drawing.Size(Pixels(384), Pixels(320));
+            int gap = Pixels(12);
+            (Rectangle CanvasBounds, Rectangle BodyBounds, bool OpensUpward) Place(System.Drawing.Point anchor) =>
+                PopupBoundsCalculator.PlaceCardCanvas(anchor, laptop, maxBody, gap, Pixels(64), Pixels(48), Pixels(64), Pixels(84));
+
+            var cursor = new System.Drawing.Point(laptop.Left + laptop.Width / 2, laptop.Top + laptop.Height / 2);
+            var middle = Place(cursor);
+            Check(!middle.OpensUpward && laptop.Contains(middle.CanvasBounds) && middle.CanvasBounds.Contains(middle.BodyBounds));
+            Equal(new Rectangle(cursor.X + gap, cursor.Y + gap, maxBody.Width, laptop.Bottom - cursor.Y - gap), middle.BodyBounds);
+            Equal(middle.BodyBounds.Top - Pixels(48), middle.CanvasBounds.Top);
+            Equal(laptop.Bottom, middle.CanvasBounds.Bottom);
+
+            var topLeft = Place(laptop.Location);
+            Check(!topLeft.OpensUpward && topLeft.CanvasBounds.Location == laptop.Location);
+            Equal(new Rectangle(laptop.Left + gap, laptop.Top + gap, maxBody.Width, maxBody.Height), topLeft.BodyBounds);
+
+            var bottomRight = Place(new(laptop.Right - 1, laptop.Bottom - 1));
+            Check(bottomRight.OpensUpward && bottomRight.BodyBounds.Size == maxBody);
+            Equal(laptop.Right, bottomRight.BodyBounds.Right);
+            Equal(laptop.Bottom - 1 - gap, bottomRight.BodyBounds.Bottom);
+            Equal(laptop.Right, bottomRight.CanvasBounds.Right);
+            Equal(laptop.Bottom, bottomRight.CanvasBounds.Bottom);
+        }
     }
 
     private static async Task CheckSilkPopup(PopupWindow popup)
     {
-        var work = DesktopInterop.PrimaryWorkArea();
-        var open = popup.ShowCardAsync(anchor: new System.Drawing.Point(work.Left + 100, work.Bottom - 5));
+        await CheckLongSourceSubmission(popup);
+        await OpenUpwardForTest(popup);
         var hwnd = new WindowInteropHelper(popup).Handle;
-        DesktopInterop.Place(hwnd, new Rectangle(-32000, -32000, 0, 0));
-        await open;
         await Until(() => !popup.IsMotionRunning);
+        Check(Math.Abs(popup.CardStage.ActualWidth - 384) < .01);
         Check(Grid.GetRow(popup.SourceRow) > Grid.GetRow(popup.PreviewHost));
+        Equal("Enter", popup.EnterCueLabel.Text);
+        Equal(Visibility.Visible, popup.EnterCueButton.Visibility);
+        Check(Math.Abs(popup.ContentClip.RadiusX - (ShadowNineSlice.CompactRadius - .5)) < .05);
         var hintOrigin = popup.Hint.TranslatePoint(new System.Windows.Point(), popup.SourceBox);
         var caret = popup.SourceBox.GetRectFromCharacterIndex(0);
         Check(Math.Abs(hintOrigin.X - caret.Left) <= 2 && Math.Abs(hintOrigin.Y - caret.Top) <= 2);
-        popup.SourceBox.Text = string.Join("\n", Enumerable.Repeat("source line", 20));
+        // Use the current monitor's actual wrap boundary: the last character occupies a second line.
+        popup.SourceBox.Text = new string('测', 48);
         popup.UpdateLayout();
-        CheckOverlay(ContentHost(popup.SourceBox));
-        popup.SourceBox.Text = "anchored source";
+        popup.SourceBox.Text = new string('测', popup.SourceBox.GetLineLength(0) + 1);
         popup.UpdateLayout();
+        Equal(2, popup.SourceBox.LineCount);
+        Equal("翻译", popup.EnterCueLabel.Text);
+        await Until(() => !popup.IsMotionRunning);
         var source = popup.SourceBox.PointToScreen(new System.Windows.Point(0, 0));
         double canvasHeight = popup.ActualHeight;
         int resizes = 0;
@@ -80,8 +115,10 @@ internal static partial class Program
         native.AddHook(Hook);
         try
         {
-            Check(PressEnter(popup, Keyboard.PreviewKeyDownEvent));
-            await Until(() => popup.CopyButton.IsEnabled && !popup.IsMotionRunning);
+            await SubmitWithStationaryEditor(popup);
+            Check(!popup.EnterCueButton.IsVisible && !popup.EnterCueButton.IsHitTestVisible);
+            Check(Math.Abs(popup.ContentClip.RadiusX - (ShadowNineSlice.ExpandedRadius - .5)) < .05);
+            Equal(0.0, popup.ShimmerBar.Opacity);
             var scroll = ContentHost(popup.PreviewBox);
             var presenter = (ScrollContentPresenter)scroll.Template.FindName("PART_ScrollContentPresenter", scroll);
             double width = presenter.ActualWidth;
@@ -119,6 +156,13 @@ internal static partial class Program
             Console.WriteLine($"      Upward editor {source} -> {expandedSource}, native resizes {resizes}, canvas {popup.ActualHeight:F1} DIP");
             Equal(source, expandedSource);
             Equal(0, resizes);
+            Equal(Visibility.Hidden, popup.EnterCueButton.Visibility);
+            double reservedWidth = popup.SourceBox.ActualWidth;
+            popup.SourceBox.Text = new string('字', popup.SourceBox.Text.Length);
+            popup.UpdateLayout();
+            Equal(Visibility.Collapsed, popup.EnterCueButton.Visibility);
+            Equal(1, popup.SourceBox.LineCount);
+            Check(popup.SourceBox.ActualWidth > reservedWidth);
             popup.PreviewHost.MaxHeight = 75;
             popup.UpdateLayout();
             CheckOverlay(popup.PreviewHost);
@@ -128,12 +172,136 @@ internal static partial class Program
             popup.Dismiss(false);
             await Task.Delay(20);
             double opacity = popup.CardRoot.Opacity;
-            var reverse = popup.ShowCardAsync(anchor: new System.Drawing.Point(work.Left + 100, work.Bottom - 5));
-            DesktopInterop.Place(hwnd, new Rectangle(-32000, -32000, 0, 0));
+            double reversingHeight = popup.ContentClip.Rect.Height;
+            double reversingRadius = popup.ContentClip.RadiusX;
+            var reverse = OpenUpwardForTest(popup);
+            Equal(reversingHeight, popup.ContentClip.Rect.Height);
+            Equal(reversingRadius, popup.ContentClip.RadiusX);
             Check(popup.CardRoot.Opacity >= opacity && popup.IsVisible);
             await reverse;
             await Until(() => !popup.IsMotionRunning && popup.CardRoot.Opacity == 1);
+            Check(popup.ContentClip.Rect.Height < reversingHeight && popup.ContentClip.RadiusX > reversingRadius);
+            Check(Math.Abs(popup.ContentClip.RadiusX - 21.5) < .05);
+
+            popup.SourceBox.Text = "a";
+            await Until(() => !popup.IsMotionRunning);
+            popup.SourceBox.AppendText("b");
+            Check(!popup.IsMotionRunning);
+            popup.Dismiss(false, immediate: true);
+            Check(!popup.IsMotionRunning && popup.SourceBox.Foreground.IsFrozen &&
+                popup.LeadDot.Fill.IsFrozen && popup.LeadHalo.Fill.IsFrozen &&
+                popup.StatusDot.Fill.IsFrozen && popup.StatusHalo.Fill.IsFrozen &&
+                popup.EnterCueButton.Background.IsFrozen && popup.EnterCueButton.Foreground.IsFrozen);
         }
         finally { native.RemoveHook(Hook); popup.Dismiss(false, immediate: true); }
+    }
+
+    private static Task OpenUpwardForTest(PopupWindow popup)
+    {
+        var work = DesktopInterop.PrimaryWorkArea();
+        var open = popup.ShowCardAsync(anchor: new System.Drawing.Point(work.Left + 100, work.Bottom - 5));
+        DesktopInterop.Place(new WindowInteropHelper(popup).Handle, new Rectangle(-32000, -32000, 0, 0));
+        return open;
+    }
+
+    private static async Task SubmitWithStationaryEditor(PopupWindow popup)
+    {
+        await Until(() => !popup.IsMotionRunning);
+        var before = popup.SourceBox.PointToScreen(new System.Windows.Point());
+        double movement = 0;
+        int frames = 0;
+        void Sample(object? sender, EventArgs e)
+        {
+            var position = popup.SourceBox.PointToScreen(new System.Windows.Point());
+            movement = Math.Max(movement, (position - before).Length);
+            frames++;
+        }
+        CompositionTarget.Rendering += Sample;
+        try
+        {
+            Check(PressEnter(popup, Keyboard.PreviewKeyDownEvent));
+            await Until(() => popup.CopyButton.IsEnabled && !popup.IsMotionRunning);
+        }
+        finally { CompositionTarget.Rendering -= Sample; }
+        Check(frames > 0 && movement < .01);
+        Equal(before, popup.SourceBox.PointToScreen(new System.Windows.Point()));
+    }
+
+    private static async Task CheckLongSourceSubmission(PopupWindow popup)
+    {
+        await OpenUpwardForTest(popup);
+        try
+        {
+            var editor = popup.SourceBox;
+            editor.Text = "天才的设想";
+            popup.UpdateLayout();
+            Equal(1, editor.LineCount);
+            await SubmitWithStationaryEditor(popup);
+            Equal(Visibility.Collapsed, popup.EnterCueButton.Visibility);
+            popup.Dismiss(false, immediate: true);
+            await OpenUpwardForTest(popup);
+            editor.Text = string.Join("\r\n", Enumerable.Repeat("source line", 4));
+            popup.UpdateLayout();
+            Equal(Visibility.Collapsed, ContentHost(editor).ComputedVerticalScrollBarVisibility);
+            string longSource = string.Join("\r\n", Enumerable.Repeat("source line", 20));
+            editor.Text = longSource;
+            popup.UpdateLayout();
+            double pitch = editor.GetRectFromCharacterIndex(editor.GetCharacterIndexFromLineIndex(1)).Y -
+                editor.GetRectFromCharacterIndex(0).Y;
+            Check(Math.Abs(pitch - 21.3) < .1);
+            CheckOverlay(ContentHost(editor));
+            Check(PressEnter(popup, Keyboard.PreviewKeyDownEvent));
+            var footerMargin = new Thickness(16, 5, 12, 10);
+            Equal(footerMargin, popup.ActionsRow.Margin);
+            await Until(() => popup.CopyButton.IsEnabled && !popup.IsMotionRunning);
+            Equal(footerMargin, popup.ActionsRow.Margin);
+            Equal(longSource, editor.Text);
+            Equal(20, editor.LineCount);
+            Check(editor.ActualHeight > 3 * pitch && editor.ActualHeight <= 4 * pitch + editor.Padding.Top + editor.Padding.Bottom + 2);
+            Check(editor.ExtentHeight > editor.ViewportHeight);
+            popup.PreviewBox.AppendText("\r\nsecond line");
+            popup.UpdateLayout();
+            var preview = popup.PreviewBox;
+            double previewPitch = preview.GetRectFromCharacterIndex(preview.GetCharacterIndexFromLineIndex(1)).Y -
+                preview.GetRectFromCharacterIndex(0).Y;
+            Check(Math.Abs(previewPitch - 21.8) < .1);
+            Check(popup.PreviewHost.ViewportHeight > 0 && popup.ActionsRow.ActualHeight > 0);
+            var footer = popup.ActionsRow.TransformToAncestor(popup.PreviewHost).TransformBounds(new Rect(popup.ActionsRow.RenderSize));
+            Check(footer.Top >= -.01 && footer.Bottom <= popup.PreviewHost.ActualHeight + .01);
+
+            preview.AppendText(string.Concat(Enumerable.Repeat("\r\nlong translation", 20)));
+            foreach (double availableHeight in new[] { 227.2, 160 })
+            {
+                popup.CardStage.MaxHeight = availableHeight;
+                popup.UpdateLayout();
+                await Until(() => !popup.IsMotionRunning);
+                var viewport = popup.PreviewHost;
+                footer = popup.ActionsRow.TransformToAncestor(viewport).TransformBounds(new Rect(popup.ActionsRow.RenderSize));
+                Check(footer.Top >= 0 && footer.Bottom <= viewport.ViewportHeight + .01);
+                Equal(0d, viewport.ScrollableHeight);
+                Equal(0d, viewport.VerticalOffset);
+                Check(preview.MaxHeight >= 22 && preview.MaxHeight < PopupWindow.PreviewHeightLimit);
+                Check(ContentHost(preview).ScrollableHeight > 0 && ContentHost(editor).ScrollableHeight > 0);
+            }
+
+            popup.CardStage.ClearValue(FrameworkElement.MaxHeightProperty);
+            popup.Dismiss(false, immediate: true);
+            await OpenUpwardForTest(popup);
+            editor.Text = new string('测', 48);
+            popup.UpdateLayout();
+            editor.Text = new string('测', editor.GetLineLength(0) + 1) + "\r\n乙\r\n丙\r\n丁";
+            popup.UpdateLayout();
+            Equal(5, editor.LineCount);
+            double widthBeforeSubmit = editor.ActualWidth;
+            await SubmitWithStationaryEditor(popup);
+            Equal(Visibility.Hidden, popup.EnterCueButton.Visibility);
+            Equal(widthBeforeSubmit, editor.ActualWidth);
+            Equal(5, editor.LineCount);
+        }
+        finally
+        {
+            popup.CardStage.ClearValue(FrameworkElement.MaxHeightProperty);
+            popup.Dismiss(false, immediate: true);
+        }
     }
 }

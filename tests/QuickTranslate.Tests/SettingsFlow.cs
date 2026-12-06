@@ -1,5 +1,6 @@
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Automation.Peers;
@@ -7,6 +8,7 @@ using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using QuickTranslate.Core;
 using QuickTranslate.Windows;
@@ -121,19 +123,26 @@ internal static partial class Program
         Check(caption.ActualWidth >= full.DesiredSize.Width);
     }
 
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(nint hwnd, int attribute, out int value, int size);
+
     private static void CheckSettingsColors(SettingsWindow settings, bool light)
     {
         settings.UpdateLayout();
-        CheckBrush(settings.Background, light ? "#F5F7FB" : "#1C1E26");
+        CheckBrush(settings.Background, light ? "#F5F7FB" : "#18191D");
+        if (DwmGetWindowAttribute(new WindowInteropHelper(settings).Handle, 35, out int caption, sizeof(int)) == 0)
+            Equal(light ? 0x00FBF7F5 : 0x001D1918, caption);
         var password = settings.ApiKeyPasswordBox;
-        CheckBrush(password.SelectionBrush, light ? "#C7DBFF" : "#626F97");
-        CheckBrush(password.CaretBrush, light ? "#3362DB" : "#8BB2FF");
+        CheckBrush(password.SelectionBrush, light ? "#293B82F6" : "#477CB3FF");
+        Equal(1.0, password.SelectionOpacity);
+        Equal(1.0, settings.PathField.SelectionOpacity);
+        CheckBrush(password.CaretBrush, light ? "#3B82F6" : "#7CB3FF");
         Check(ReferenceEquals(password.CaretBrush, settings.PathField.CaretBrush));
         Check(ReferenceEquals(password.SelectionBrush, settings.PathField.SelectionBrush));
         var button = settings.SaveButton;
         var frame = (Border)button.Template.FindName("Frame", button);
-        CheckBrush(((TextBlock)button.Content).Foreground, light ? "#FFFFFF" : "#172038");
-        CheckBrush(frame.Background, light ? "#3362DB" : "#B8C9FF");
+        CheckBrush(((TextBlock)button.Content).Foreground, light ? "#FFFFFF" : "#121826");
+        CheckBrush(frame.Background, light ? "#2563EB" : "#7CB3FF");
         // Drive the actual offscreen WPF triggers without moving the user's mouse.
         static DependencyPropertyKey StateKey(Type owner, string name) => (DependencyPropertyKey)
             owner.GetField(name, BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
@@ -142,10 +151,10 @@ internal static partial class Program
         try
         {
             button.SetValue(hover, true);
-            CheckBrush(frame.Background, light ? "#2A57CC" : "#CDD9FF");
-            CheckBrush(frame.BorderBrush, light ? "#234AB3" : "#4B536A");
+            CheckBrush(frame.Background, light ? "#1D4ED8" : "#93C1FF");
+            CheckBrush(frame.BorderBrush, light ? "#1E40AF" : "#81B4FC");
             button.SetValue(pressed, true);
-            CheckBrush(frame.Background, light ? "#2149B3" : "#A2B6EF");
+            CheckBrush(frame.Background, light ? "#1E40AF" : "#65A1F5");
         }
         finally { button.ClearValue(pressed); button.ClearValue(hover); }
     }
@@ -170,7 +179,7 @@ internal static partial class Program
             try
             {
                 Equal(0, previews.Count);
-                CheckBrush(settings.Background, "#1C1E26");
+                CheckBrush(settings.Background, "#18191D");
                 settings.ThemeField.SelectedValue = "light";
                 Equal("light", previews.Single());
                 CheckBrush(settings.Background, "#F5F7FB");

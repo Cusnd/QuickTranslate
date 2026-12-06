@@ -1,0 +1,2021 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>QuickTranslate · 极简浮窗 UI 原型</title>
+<style>
+  :root {
+    --font-ui: "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+    --font-mono: "Cascadia Code", "JetBrains Mono", "Consolas", ui-monospace, monospace;
+    --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+    --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+
+  html, body {
+    height: 100%;
+    font-family: var(--font-ui);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    background: #0f1013;
+    color: #e4e4e7;
+  }
+
+  /* ============================================================
+     WORKBENCH SHELL
+     ============================================================ */
+  .app {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 22px;
+    background: rgba(17, 18, 22, 0.88);
+    backdrop-filter: blur(14px);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .brand-mark {
+    width: 24px;
+    height: 24px;
+    border-radius: 7px;
+    background: linear-gradient(135deg, #3b82f6 0%, #6366f1 100%);
+    display: grid;
+    place-items: center;
+    font-size: 12px;
+    font-weight: 700;
+    color: #fff;
+    letter-spacing: -0.02em;
+    box-shadow: 0 2px 8px rgba(59, 130, 246, 0.35);
+  }
+
+  .brand-title {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: #f4f4f5;
+    letter-spacing: -0.01em;
+  }
+
+  .brand-sub {
+    font-size: 11.5px;
+    color: #71717a;
+    margin-left: 2px;
+  }
+
+  .controls-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .seg {
+    display: inline-flex;
+    align-items: center;
+    background: rgba(255, 255, 255, 0.045);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 9px;
+    padding: 3px;
+    gap: 2px;
+  }
+
+  .seg-btn {
+    border: 0;
+    background: transparent;
+    color: #a1a1aa;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    padding: 5px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: background 140ms ease, color 140ms ease;
+    white-space: nowrap;
+  }
+
+  .seg-btn:hover {
+    color: #e4e4e7;
+    background: rgba(255, 255, 255, 0.05);
+  }
+
+  .seg-btn.active {
+    background: rgba(255, 255, 255, 0.12);
+    color: #ffffff;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  }
+
+  .seg-btn .tag-rec {
+    display: inline-block;
+    font-size: 10px;
+    padding: 0 5px;
+    margin-left: 4px;
+    border-radius: 4px;
+    background: rgba(96, 165, 250, 0.18);
+    color: #93c5fd;
+    font-weight: 600;
+    vertical-align: 1px;
+  }
+
+  /* ============================================================
+     SUBBAR (STATE PRESETS + OPTIONS)
+     ============================================================ */
+  .subbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 22px;
+    background: #131418;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.055);
+  }
+
+  .preset-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .preset-label {
+    font-size: 11.5px;
+    color: #71717a;
+    margin-right: 4px;
+  }
+
+  .chip {
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.03);
+    color: #a1a1aa;
+    font-family: inherit;
+    font-size: 11.5px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: all 140ms ease;
+  }
+
+  .chip:hover {
+    color: #f4f4f5;
+    border-color: rgba(255, 255, 255, 0.16);
+    background: rgba(255, 255, 255, 0.06);
+  }
+
+  .chip.active {
+    color: #eff6ff;
+    background: rgba(59, 130, 246, 0.2);
+    border-color: rgba(96, 165, 250, 0.45);
+  }
+
+  .kbd-hint-bar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 11.5px;
+    color: #71717a;
+  }
+
+  .kbd-hint-bar kbd {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    padding: 1.5px 5px;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    color: #d4d4d8;
+    margin-right: 3px;
+  }
+
+  /* ============================================================
+     INTERACTIVE DESKTOP STAGE
+     ============================================================ */
+  .stage-wrap {
+    position: relative;
+    padding: 36px 24px 44px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 430px;
+    transition: background 240ms ease;
+    overflow: hidden;
+  }
+
+  /* Backdrop modes */
+  .stage-wrap[data-backdrop="light-ide"] {
+    background: #f8fafc;
+    color: #334155;
+  }
+  .stage-wrap[data-backdrop="dark-ide"] {
+    background: #141519;
+    color: #94a3b8;
+  }
+  .stage-wrap[data-backdrop="studio"] {
+    background: radial-gradient(circle at 50% 0%, #20222a 0%, #111216 70%);
+    color: #94a3b8;
+  }
+  .stage-wrap[data-backdrop="studio-light"] {
+    background: radial-gradient(circle at 50% 0%, #ffffff 0%, #edf1f7 75%);
+    color: #475569;
+  }
+
+  /* Faux IDE / Chat background chrome for authentic floating feel */
+  .faux-desktop {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: hidden;
+    opacity: 0;
+    transition: opacity 220ms ease;
+  }
+  .stage-wrap[data-backdrop="light-ide"] .faux-desktop,
+  .stage-wrap[data-backdrop="dark-ide"] .faux-desktop {
+    opacity: 1;
+  }
+
+  .faux-topbar {
+    height: 36px;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 0 20px;
+    font-size: 12px;
+    border-bottom: 1px solid currentColor;
+    opacity: 0.13;
+  }
+
+  .faux-grid {
+    display: grid;
+    grid-template-columns: 210px 1fr;
+    height: calc(100% - 36px);
+  }
+
+  .faux-sidebar {
+    border-right: 1px solid currentColor;
+    opacity: 0.1;
+    padding: 18px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+  }
+
+  .faux-line {
+    height: 8px;
+    border-radius: 4px;
+    background: currentColor;
+    opacity: 0.35;
+  }
+
+  .faux-editor {
+    padding: 26px 36px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    opacity: 0.11;
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    line-height: 1.8;
+  }
+
+  .stage-inner {
+    position: relative;
+    z-index: 2;
+    width: 100%;
+    max-width: 960px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 22px;
+  }
+
+  .stage-dual {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: flex-start;
+    gap: 36px;
+    width: 100%;
+  }
+
+  .popup-slot {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .slot-caption {
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: rgba(128, 128, 140, 0.14);
+    color: inherit;
+    opacity: 0.72;
+  }
+
+  .anchor-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #3b82f6;
+    box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.18);
+    opacity: 0.65;
+    transition: opacity 200ms ease;
+  }
+
+  .stage-toast {
+    position: fixed;
+    bottom: 24px;
+    left: 50%;
+    transform: translateX(-50%) translateY(14px);
+    background: #18181b;
+    color: #f4f4f5;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+    padding: 8px 14px;
+    border-radius: 10px;
+    font-size: 12.5px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 180ms ease, transform 220ms var(--ease-spring);
+    z-index: 90;
+  }
+  .stage-toast.show {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+  .stage-toast .toast-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #34d399;
+  }
+
+  /* ============================================================
+     POPUP CARD BASE ARCHITECTURE (4 SCHEMES × DARK/LIGHT)
+     ============================================================ */
+  .qt-shell {
+    position: relative;
+    width: var(--card-w, 384px);
+    max-width: calc(100vw - 36px);
+    transition:
+      width 240ms var(--ease-spring),
+      opacity 180ms ease,
+      transform 240ms var(--ease-spring);
+  }
+
+  .qt-shell.dismissed {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.985);
+    pointer-events: none;
+  }
+  .qt-shell.upward.dismissed {
+    transform: translateY(8px) scale(0.985);
+  }
+
+  .qt-card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: var(--surface);
+    color: var(--ink);
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow);
+    transition:
+      border-radius 220ms var(--ease-spring),
+      background-color 180ms ease,
+      border-color 180ms ease,
+      box-shadow 220ms ease;
+  }
+
+  /* Subtle top specular inner rim (WPF LinearGradientBrush / inner 1px highlight) */
+  .qt-card::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    box-shadow: var(--inner-rim, none);
+    z-index: 3;
+  }
+
+  .qt-card.upward {
+    flex-direction: column-reverse;
+  }
+
+  /* --- Source Input Row --- */
+  .qt-source-row {
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: var(--pad-source);
+    background: var(--surface);
+    z-index: 2;
+    transition: padding 200ms var(--ease-spring);
+  }
+
+  .qt-lead-indicator {
+    display: none;
+    flex-shrink: 0;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    margin-top: 8px;
+    background: var(--lead-color, var(--muted));
+    transition: background-color 180ms ease, transform 180ms ease, box-shadow 180ms ease;
+  }
+
+  .qt-source-wrap {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+  }
+
+  .qt-textarea {
+    width: 100%;
+    border: 0;
+    outline: 0;
+    resize: none;
+    background: transparent;
+    color: var(--source-ink, var(--ink));
+    caret-color: var(--accent);
+    font-family: var(--font-ui);
+    font-size: var(--font-size-source, 14px);
+    line-height: 1.52;
+    min-height: 22px;
+    max-height: 92px;
+    overflow-y: auto;
+    padding: 0;
+    transition: color 180ms ease;
+  }
+
+  .qt-textarea::placeholder {
+    color: var(--placeholder);
+    font-weight: 400;
+  }
+
+  .qt-textarea::selection {
+    background: var(--selection);
+  }
+
+  /* Right-side keycap hint in idle / typing state */
+  .qt-enter-cue {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 22px;
+    padding: 0 7px;
+    margin-top: 0px;
+    border-radius: 6px;
+    font-family: var(--font-ui);
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.01em;
+    color: var(--cue-ink);
+    background: var(--cue-bg);
+    border: 1px solid var(--cue-border);
+    user-select: none;
+    cursor: pointer;
+    transition: all 160ms ease;
+  }
+  .qt-enter-cue:hover {
+    color: var(--ink);
+    border-color: var(--cue-hover-border);
+    background: var(--cue-hover-bg);
+  }
+  .qt-enter-cue svg {
+    width: 11px;
+    height: 11px;
+    opacity: 0.85;
+  }
+  .qt-enter-cue.active-accent {
+    color: var(--cue-active-ink);
+    background: var(--cue-active-bg);
+    border-color: var(--cue-active-border);
+  }
+  .qt-enter-cue.hidden {
+    opacity: 0;
+    transform: scale(0.92);
+    pointer-events: none;
+    width: 0;
+    padding: 0;
+    margin: 0;
+    border-width: 0;
+    overflow: hidden;
+  }
+
+  /* --- Preview / Translation Panel (animated height via grid-template-rows) --- */
+  .qt-preview-collapse {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transition:
+      grid-template-rows 240ms var(--ease-spring),
+      opacity 170ms ease;
+  }
+  .qt-card.expanded .qt-preview-collapse {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+  .qt-preview-inner {
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .qt-card.upward .qt-preview-inner {
+    flex-direction: column-reverse;
+  }
+
+  /* Divider & streaming shimmer line */
+  .qt-divider-wrap {
+    position: relative;
+    height: 1px;
+    margin: var(--divider-margin, 0 14px);
+    background: var(--divider);
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+  .qt-shimmer {
+    position: absolute;
+    inset: 0;
+    width: 42%;
+    background: linear-gradient(90deg, transparent 0%, var(--accent) 50%, transparent 100%);
+    opacity: 0;
+    transform: translateX(-110%);
+  }
+  .qt-card[data-state="working"] .qt-shimmer {
+    opacity: 0.95;
+    animation: qt-sweep 1.25s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+  @keyframes qt-sweep {
+    0% { transform: translateX(-110%); }
+    100% { transform: translateX(260%); }
+  }
+
+  /* Output surface */
+  .qt-preview-body {
+    display: flex;
+    flex-direction: column;
+    background: var(--preview-surface, transparent);
+    transition: background-color 180ms ease;
+  }
+
+  .qt-result-wrap {
+    padding: var(--pad-result);
+    display: none;
+  }
+  .qt-result-wrap.has-text {
+    display: block;
+  }
+
+  .qt-result-text {
+    font-size: var(--font-size-result, 14px);
+    line-height: 1.56;
+    color: var(--result-ink, var(--ink));
+    max-height: 136px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+    padding-right: 4px;
+    user-select: text;
+  }
+
+  .qt-stream-cursor {
+    display: inline-block;
+    width: 2px;
+    height: 13.5px;
+    background: var(--accent);
+    border-radius: 1px;
+    margin-left: 2px;
+    vertical-align: -2px;
+    animation: qt-blink 0.9s ease-in-out infinite;
+  }
+  @keyframes qt-blink {
+    0%, 100% { opacity: 0.9; }
+    50% { opacity: 0.15; }
+  }
+
+  /* Actions & status footer */
+  .qt-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: var(--pad-actions);
+    background: var(--footer-bg, transparent);
+    border-top: var(--footer-border, none);
+    min-height: 30px;
+  }
+
+  .qt-status {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    font-size: 11.5px;
+    color: var(--muted);
+    line-height: 1.35;
+  }
+
+  .qt-status-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background: var(--muted);
+    transition: background-color 180ms ease, box-shadow 180ms ease;
+  }
+  .qt-card[data-tone="working"] .qt-status-dot {
+    background: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+    animation: qt-pulse 1.3s ease-in-out infinite;
+  }
+  .qt-card[data-tone="ready"] .qt-status-dot {
+    background: var(--ready);
+    box-shadow: 0 0 0 3px var(--ready-soft);
+  }
+  .qt-card[data-tone="error"] .qt-status-dot {
+    background: var(--error);
+    box-shadow: 0 0 0 3px var(--error-soft);
+  }
+  .qt-card[data-tone="error"] .qt-status-text {
+    color: var(--error);
+  }
+
+  @keyframes qt-pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.45; transform: scale(0.88); }
+  }
+
+  .qt-status-text {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+  }
+
+  .qt-mini-kbd {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.5px 5px;
+    border-radius: 4px;
+    font-size: 10.5px;
+    font-weight: 500;
+    background: var(--kbd-bg);
+    border: 1px solid var(--kbd-border);
+    color: var(--kbd-ink);
+    line-height: 1.45;
+  }
+
+  .qt-btn-group {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    flex-shrink: 0;
+  }
+
+  .qt-action-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 24px;
+    padding: 0 8px;
+    border-radius: var(--btn-radius, 6px);
+    border: 1px solid var(--btn-border, transparent);
+    background: var(--btn-bg, transparent);
+    color: var(--btn-ink, var(--muted));
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 120ms ease, color 120ms ease, border-color 120ms ease, opacity 120ms ease;
+  }
+  .qt-action-btn svg {
+    width: 12px;
+    height: 12px;
+    flex-shrink: 0;
+  }
+  .qt-action-btn:hover:not(:disabled) {
+    background: var(--btn-hover-bg);
+    border-color: var(--btn-hover-border, transparent);
+    color: var(--btn-hover-ink, var(--ink));
+  }
+  .qt-action-btn:active:not(:disabled) {
+    background: var(--btn-press-bg);
+  }
+  .qt-action-btn:disabled {
+    opacity: 0.36;
+    cursor: default;
+  }
+
+  /* Custom thin overlay scrollbars matching Theme.xaml */
+  .qt-textarea::-webkit-scrollbar,
+  .qt-result-text::-webkit-scrollbar {
+    width: 5px;
+  }
+  .qt-textarea::-webkit-scrollbar-track,
+  .qt-result-text::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .qt-textarea::-webkit-scrollbar-thumb,
+  .qt-result-text::-webkit-scrollbar-thumb {
+    background: var(--scroll-thumb);
+    border-radius: 99px;
+  }
+
+  /* ============================================================
+     SCHEME A: 静谧精修 (Quiet Precision — Recommended)
+     Clean neutral surface, feather-soft ambient shadow, micro keycap,
+     ghost icon actions, gentle hierarchy shift once translated.
+     ============================================================ */
+  .qt-card[data-scheme="quiet"][data-theme="dark"] {
+    --surface: #16171a;
+    --preview-surface: #16171a;
+    --ink: #f4f4f6;
+    --source-ink: #f4f4f6;
+    --result-ink: #f7f8fa;
+    --muted: #8a8f9d;
+    --placeholder: #626775;
+    --accent: #6ea8fe;
+    --accent-soft: rgba(110, 168, 254, 0.16);
+    --ready: #34d399;
+    --ready-soft: rgba(52, 211, 153, 0.16);
+    --error: #f87171;
+    --error-soft: rgba(248, 113, 113, 0.16);
+    --selection: rgba(110, 168, 254, 0.28);
+    --border: rgba(255, 255, 255, 0.085);
+    --inner-rim: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+    --divider: rgba(255, 255, 255, 0.07);
+    --shadow:
+      0 18px 42px -10px rgba(0, 0, 0, 0.62),
+      0 6px 16px -4px rgba(0, 0, 0, 0.36),
+      0 0 0 0.5px rgba(0, 0, 0, 0.5);
+    --radius: 13px;
+    --pad-source: 12px 12px 12px 15px;
+    --pad-result: 11px 15px 6px 15px;
+    --pad-actions: 6px 10px 9px 15px;
+    --divider-margin: 0 15px;
+    --cue-ink: #727786;
+    --cue-bg: rgba(255, 255, 255, 0.035);
+    --cue-border: rgba(255, 255, 255, 0.075);
+    --cue-hover-bg: rgba(255, 255, 255, 0.07);
+    --cue-hover-border: rgba(255, 255, 255, 0.14);
+    --cue-active-ink: #b9d4ff;
+    --cue-active-bg: rgba(110, 168, 254, 0.13);
+    --cue-active-border: rgba(110, 168, 254, 0.28);
+    --kbd-bg: rgba(255, 255, 255, 0.055);
+    --kbd-border: rgba(255, 255, 255, 0.09);
+    --kbd-ink: #c4c9d4;
+    --btn-bg: transparent;
+    --btn-border: transparent;
+    --btn-ink: #8a8f9d;
+    --btn-hover-bg: rgba(255, 255, 255, 0.075);
+    --btn-hover-ink: #f4f4f6;
+    --btn-press-bg: rgba(255, 255, 255, 0.11);
+    --scroll-thumb: rgba(255, 255, 255, 0.18);
+  }
+  .qt-card[data-scheme="quiet"][data-theme="dark"].has-ready {
+    --source-ink: #a2a7b5;
+  }
+
+  .qt-card[data-scheme="quiet"][data-theme="light"] {
+    --surface: #ffffff;
+    --preview-surface: #ffffff;
+    --ink: #17191f;
+    --source-ink: #17191f;
+    --result-ink: #111318;
+    --muted: #6b7280;
+    --placeholder: #9ca3af;
+    --accent: #2563eb;
+    --accent-soft: rgba(37, 99, 235, 0.13);
+    --ready: #10b981;
+    --ready-soft: rgba(16, 185, 129, 0.14);
+    --error: #dc2626;
+    --error-soft: rgba(220, 38, 38, 0.12);
+    --selection: rgba(37, 99, 235, 0.16);
+    --border: rgba(15, 23, 42, 0.09);
+    --inner-rim: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+    --divider: rgba(15, 23, 42, 0.07);
+    --shadow:
+      0 16px 38px -10px rgba(15, 23, 42, 0.13),
+      0 4px 12px -2px rgba(15, 23, 42, 0.06),
+      0 1px 2px rgba(15, 23, 42, 0.04);
+    --radius: 13px;
+    --pad-source: 12px 12px 12px 15px;
+    --pad-result: 11px 15px 6px 15px;
+    --pad-actions: 6px 10px 9px 15px;
+    --divider-margin: 0 15px;
+    --cue-ink: #8b92a1;
+    --cue-bg: #f8f9fb;
+    --cue-border: rgba(15, 23, 42, 0.08);
+    --cue-hover-bg: #f1f4f9;
+    --cue-hover-border: rgba(15, 23, 42, 0.14);
+    --cue-active-ink: #1d4ed8;
+    --cue-active-bg: rgba(37, 99, 235, 0.08);
+    --cue-active-border: rgba(37, 99, 235, 0.22);
+    --kbd-bg: #f3f5f8;
+    --kbd-border: rgba(15, 23, 42, 0.09);
+    --kbd-ink: #475569;
+    --btn-bg: transparent;
+    --btn-border: transparent;
+    --btn-ink: #64748b;
+    --btn-hover-bg: rgba(15, 23, 42, 0.055);
+    --btn-hover-ink: #17191f;
+    --btn-press-bg: rgba(15, 23, 42, 0.09);
+    --scroll-thumb: rgba(15, 23, 42, 0.18);
+  }
+  .qt-card[data-scheme="quiet"][data-theme="light"].has-ready {
+    --source-ink: #64748b;
+  }
+
+  /* ============================================================
+     SCHEME B: 瑞士墨韵 (Swiss Ink / Linear-inspired)
+     Tighter 10px radius, recessed footer bar, pure crisp contrast.
+     ============================================================ */
+  .qt-card[data-scheme="swiss"][data-theme="dark"] {
+    --surface: #141416;
+    --preview-surface: #141416;
+    --footer-bg: #1a1b1f;
+    --footer-border: 1px solid rgba(255, 255, 255, 0.06);
+    --ink: #f5f5f7;
+    --source-ink: #f5f5f7;
+    --result-ink: #ffffff;
+    --muted: #868995;
+    --placeholder: #5a5d68;
+    --accent: #7c9cff;
+    --accent-soft: rgba(124, 156, 255, 0.18);
+    --ready: #34d399;
+    --ready-soft: rgba(52, 211, 153, 0.18);
+    --error: #fb7185;
+    --error-soft: rgba(251, 113, 133, 0.18);
+    --selection: rgba(124, 156, 255, 0.3);
+    --border: rgba(255, 255, 255, 0.105);
+    --inner-rim: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+    --divider: rgba(255, 255, 255, 0.075);
+    --shadow:
+      0 20px 48px -12px rgba(0, 0, 0, 0.72),
+      0 4px 12px rgba(0, 0, 0, 0.42);
+    --radius: 10px;
+    --font-size-source: 13.5px;
+    --font-size-result: 13.5px;
+    --pad-source: 11px 11px 11px 14px;
+    --pad-result: 10px 14px 11px 14px;
+    --pad-actions: 5px 10px 5px 14px;
+    --divider-margin: 0;
+    --cue-ink: #727582;
+    --cue-bg: rgba(255, 255, 255, 0.04);
+    --cue-border: rgba(255, 255, 255, 0.08);
+    --cue-hover-bg: rgba(255, 255, 255, 0.08);
+    --cue-hover-border: rgba(255, 255, 255, 0.16);
+    --cue-active-ink: #e4e8ff;
+    --cue-active-bg: rgba(124, 156, 255, 0.18);
+    --cue-active-border: rgba(124, 156, 255, 0.34);
+    --kbd-bg: rgba(255, 255, 255, 0.06);
+    --kbd-border: rgba(255, 255, 255, 0.1);
+    --kbd-ink: #d4d6de;
+    --btn-radius: 5px;
+    --btn-bg: transparent;
+    --btn-border: transparent;
+    --btn-ink: #8f93a2;
+    --btn-hover-bg: rgba(255, 255, 255, 0.08);
+    --btn-hover-ink: #ffffff;
+    --btn-press-bg: rgba(255, 255, 255, 0.12);
+    --scroll-thumb: rgba(255, 255, 255, 0.2);
+  }
+  .qt-card[data-scheme="swiss"][data-theme="dark"].has-ready {
+    --source-ink: #9ca0ae;
+  }
+
+  .qt-card[data-scheme="swiss"][data-theme="light"] {
+    --surface: #ffffff;
+    --preview-surface: #ffffff;
+    --footer-bg: #f8f9fb;
+    --footer-border: 1px solid rgba(15, 23, 42, 0.065);
+    --ink: #111317;
+    --source-ink: #111317;
+    --result-ink: #0c0e12;
+    --muted: #64748b;
+    --placeholder: #94a3b8;
+    --accent: #2563eb;
+    --accent-soft: rgba(37, 99, 235, 0.14);
+    --ready: #059669;
+    --ready-soft: rgba(5, 150, 105, 0.14);
+    --error: #dc2626;
+    --error-soft: rgba(220, 38, 38, 0.14);
+    --selection: rgba(37, 99, 235, 0.16);
+    --border: rgba(15, 23, 42, 0.11);
+    --inner-rim: inset 0 1px 0 rgba(255, 255, 255, 1);
+    --divider: rgba(15, 23, 42, 0.075);
+    --shadow:
+      0 14px 34px -8px rgba(15, 23, 42, 0.14),
+      0 3px 8px -2px rgba(15, 23, 42, 0.07);
+    --radius: 10px;
+    --font-size-source: 13.5px;
+    --font-size-result: 13.5px;
+    --pad-source: 11px 11px 11px 14px;
+    --pad-result: 10px 14px 11px 14px;
+    --pad-actions: 5px 10px 5px 14px;
+    --divider-margin: 0;
+    --cue-ink: #8892a4;
+    --cue-bg: #f4f6f9;
+    --cue-border: rgba(15, 23, 42, 0.09);
+    --cue-hover-bg: #ebeff5;
+    --cue-hover-border: rgba(15, 23, 42, 0.16);
+    --cue-active-ink: #1d4ed8;
+    --cue-active-bg: rgba(37, 99, 235, 0.09);
+    --cue-active-border: rgba(37, 99, 235, 0.24);
+    --kbd-bg: #ffffff;
+    --kbd-border: rgba(15, 23, 42, 0.12);
+    --kbd-ink: #334155;
+    --btn-radius: 5px;
+    --btn-bg: transparent;
+    --btn-border: transparent;
+    --btn-ink: #64748b;
+    --btn-hover-bg: rgba(15, 23, 42, 0.06);
+    --btn-hover-ink: #111317;
+    --btn-press-bg: rgba(15, 23, 42, 0.1);
+    --scroll-thumb: rgba(15, 23, 42, 0.18);
+  }
+  .qt-card[data-scheme="swiss"][data-theme="light"].has-ready {
+    --source-ink: #64748b;
+  }
+
+  /* ============================================================
+     SCHEME C: 轻盈浮岛 (Airy Island / Pill-to-Card)
+     Pill-like idle bar with subtle living dot, morphs into soft card.
+     ============================================================ */
+  .qt-card[data-scheme="airy"] .qt-lead-indicator {
+    display: block;
+  }
+  .qt-card[data-scheme="airy"]:not(.expanded) {
+    --radius: 22px;
+  }
+  .qt-card[data-scheme="airy"].expanded {
+    --radius: 16px;
+  }
+
+  .qt-card[data-scheme="airy"][data-theme="dark"] {
+    --surface: #191a1e;
+    --preview-surface: #1f2127;
+    --ink: #f4f5f7;
+    --source-ink: #f4f5f7;
+    --result-ink: #f8f9fb;
+    --muted: #9096a6;
+    --placeholder: #686d7d;
+    --accent: #7cb3ff;
+    --accent-soft: rgba(124, 179, 255, 0.18);
+    --ready: #4ade80;
+    --ready-soft: rgba(74, 222, 128, 0.16);
+    --error: #fb7185;
+    --error-soft: rgba(251, 113, 133, 0.16);
+    --lead-color: rgba(255, 255, 255, 0.22);
+    --selection: rgba(124, 179, 255, 0.28);
+    --border: rgba(255, 255, 255, 0.08);
+    --inner-rim: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    --divider: rgba(255, 255, 255, 0.055);
+    --shadow:
+      0 20px 44px -10px rgba(0, 0, 0, 0.56),
+      0 6px 14px -4px rgba(0, 0, 0, 0.28);
+    --pad-source: 12px 14px 12px 16px;
+    --pad-result: 12px 16px 8px 16px;
+    --pad-actions: 6px 12px 10px 16px;
+    --divider-margin: 0;
+    --cue-ink: #798092;
+    --cue-bg: rgba(255, 255, 255, 0.045);
+    --cue-border: transparent;
+    --cue-hover-bg: rgba(255, 255, 255, 0.09);
+    --cue-hover-border: transparent;
+    --cue-active-ink: #c7dfff;
+    --cue-active-bg: rgba(124, 179, 255, 0.16);
+    --cue-active-border: transparent;
+    --kbd-bg: rgba(255, 255, 255, 0.07);
+    --kbd-border: transparent;
+    --kbd-ink: #d4d9e6;
+    --btn-radius: 999px;
+    --btn-bg: rgba(255, 255, 255, 0.045);
+    --btn-border: transparent;
+    --btn-ink: #a2a8b8;
+    --btn-hover-bg: rgba(255, 255, 255, 0.1);
+    --btn-hover-ink: #ffffff;
+    --btn-press-bg: rgba(255, 255, 255, 0.14);
+    --scroll-thumb: rgba(255, 255, 255, 0.2);
+  }
+  .qt-card[data-scheme="airy"][data-theme="dark"].has-ready {
+    --source-ink: #9ca2b2;
+    --lead-color: #4ade80;
+  }
+  .qt-card[data-scheme="airy"][data-theme="dark"][data-tone="working"] {
+    --lead-color: #7cb3ff;
+  }
+
+  .qt-card[data-scheme="airy"][data-theme="light"] {
+    --surface: #ffffff;
+    --preview-surface: #f7f8fb;
+    --ink: #181a20;
+    --source-ink: #181a20;
+    --result-ink: #12141a;
+    --muted: #6c7385;
+    --placeholder: #9aa1b2;
+    --accent: #3b82f6;
+    --accent-soft: rgba(59, 130, 246, 0.14);
+    --ready: #10b981;
+    --ready-soft: rgba(16, 185, 129, 0.14);
+    --error: #e11d48;
+    --error-soft: rgba(225, 29, 72, 0.12);
+    --lead-color: rgba(15, 23, 42, 0.16);
+    --selection: rgba(59, 130, 246, 0.16);
+    --border: rgba(15, 23, 42, 0.075);
+    --inner-rim: inset 0 1px 0 rgba(255, 255, 255, 0.95);
+    --divider: rgba(15, 23, 42, 0.055);
+    --shadow:
+      0 18px 40px -10px rgba(15, 23, 42, 0.12),
+      0 4px 12px -2px rgba(15, 23, 42, 0.05);
+    --pad-source: 12px 14px 12px 16px;
+    --pad-result: 12px 16px 8px 16px;
+    --pad-actions: 6px 12px 10px 16px;
+    --divider-margin: 0;
+    --cue-ink: #8a92a5;
+    --cue-bg: rgba(15, 23, 42, 0.04);
+    --cue-border: transparent;
+    --cue-hover-bg: rgba(15, 23, 42, 0.075);
+    --cue-hover-border: transparent;
+    --cue-active-ink: #2563eb;
+    --cue-active-bg: rgba(59, 130, 246, 0.1);
+    --cue-active-border: transparent;
+    --kbd-bg: rgba(15, 23, 42, 0.06);
+    --kbd-border: transparent;
+    --kbd-ink: #475569;
+    --btn-radius: 999px;
+    --btn-bg: rgba(15, 23, 42, 0.045);
+    --btn-border: transparent;
+    --btn-ink: #5a6275;
+    --btn-hover-bg: rgba(15, 23, 42, 0.085);
+    --btn-hover-ink: #181a20;
+    --btn-press-bg: rgba(15, 23, 42, 0.12);
+    --scroll-thumb: rgba(15, 23, 42, 0.18);
+  }
+  .qt-card[data-scheme="airy"][data-theme="light"].has-ready {
+    --source-ink: #6c7385;
+    --lead-color: #10b981;
+  }
+  .qt-card[data-scheme="airy"][data-theme="light"][data-tone="working"] {
+    --lead-color: #3b82f6;
+  }
+
+  /* ============================================================
+     ORIGINAL (CURRENT WPF VERSION) — FOR DIRECT A/B COMPARISON
+     Exact tokens from PopupWindow.xaml + Dark.xaml + Light.xaml
+     ============================================================ */
+  .qt-card[data-scheme="original"] .qt-enter-cue {
+    display: none !important;
+  }
+  .qt-card[data-scheme="original"] .qt-shimmer {
+    display: none !important;
+  }
+  .qt-card[data-scheme="original"] .qt-action-btn svg {
+    display: none;
+  }
+
+  .qt-card[data-scheme="original"][data-theme="dark"] {
+    --surface: #1A1C23;
+    --preview-surface: #1A1C23;
+    --ink: #F2F4FA;
+    --source-ink: #F2F4FA;
+    --result-ink: #F2F4FA;
+    --muted: #9AA3BA;
+    --placeholder: #9AA3BA;
+    --accent: #8BB2FF;
+    --accent-soft: transparent;
+    --ready: #6EE7B7;
+    --ready-soft: transparent;
+    --error: #FF9EA5;
+    --error-soft: transparent;
+    --selection: #626F97;
+    --border: #474E66;
+    --divider: #2E3342;
+    --shadow:
+      0 3px 13px rgba(0, 0, 0, 0.36),
+      0 2px 5px rgba(0, 0, 0, 0.34);
+    --radius: 11px;
+    --font-size-source: 13.5px;
+    --font-size-result: 13.5px;
+    --pad-source: 9px 12px;
+    --pad-result: 6px 12px 6px 12px;
+    --pad-actions: 0px 12px 9px 12px;
+    --divider-margin: 0 12px;
+    --kbd-bg: transparent;
+    --kbd-border: transparent;
+    --kbd-ink: #9AA3BA;
+    --btn-radius: 6px;
+    --btn-bg: #2A2E3B;
+    --btn-border: #3A4052;
+    --btn-ink: #F2F4FA;
+    --btn-hover-bg: #363B4C;
+    --btn-hover-border: #4B536A;
+    --btn-hover-ink: #F2F4FA;
+    --btn-press-bg: #232733;
+    --scroll-thumb: rgba(154, 163, 186, 0.35);
+  }
+
+  .qt-card[data-scheme="original"][data-theme="light"] {
+    --surface: #FFFFFF;
+    --preview-surface: #FFFFFF;
+    --ink: #181E2C;
+    --source-ink: #181E2C;
+    --result-ink: #181E2C;
+    --muted: #5B657C;
+    --placeholder: #7B859C;
+    --accent: #3362DB;
+    --accent-soft: transparent;
+    --ready: #10B981;
+    --ready-soft: transparent;
+    --error: #D13448;
+    --error-soft: transparent;
+    --selection: #C7DBFF;
+    --border: #C8D1E2;
+    --divider: #E6EAF2;
+    --shadow:
+      0 4px 14px rgba(15, 23, 42, 0.16),
+      0 1.5px 4px rgba(15, 23, 42, 0.11);
+    --radius: 11px;
+    --font-size-source: 13.5px;
+    --font-size-result: 13.5px;
+    --pad-source: 9px 12px;
+    --pad-result: 6px 12px 6px 12px;
+    --pad-actions: 0px 12px 9px 12px;
+    --divider-margin: 0 12px;
+    --kbd-bg: transparent;
+    --kbd-border: transparent;
+    --kbd-ink: #5B657C;
+    --btn-radius: 6px;
+    --btn-bg: #EEF1F8;
+    --btn-border: #D0D7E5;
+    --btn-ink: #181E2C;
+    --btn-hover-bg: #E3E8F4;
+    --btn-hover-border: #B6C2DA;
+    --btn-hover-ink: #181E2C;
+    --btn-press-bg: #D5DDF0;
+    --scroll-thumb: rgba(91, 101, 124, 0.35);
+  }
+
+  /* ============================================================
+     BOTTOM COMPARISON & SPEC SECTION
+     ============================================================ */
+  .details-section {
+    background: #0f1013;
+    border-top: 1px solid rgba(255, 255, 255, 0.065);
+    padding: 28px 24px 48px;
+  }
+
+  .details-inner {
+    max-width: 1080px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 28px;
+  }
+
+  .section-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .section-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: #f4f4f5;
+  }
+
+  .section-desc {
+    font-size: 12px;
+    color: #71717a;
+  }
+
+  .cards-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+    gap: 14px;
+  }
+
+  .scheme-card {
+    background: #15161b;
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 12px;
+    padding: 16px 18px;
+    cursor: pointer;
+    transition: border-color 160ms ease, background 160ms ease, transform 160ms ease;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .scheme-card:hover {
+    border-color: rgba(255, 255, 255, 0.16);
+    background: #181a20;
+  }
+
+  .scheme-card.active {
+    border-color: rgba(96, 165, 250, 0.55);
+    background: rgba(59, 130, 246, 0.07);
+  }
+
+  .scheme-card-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .scheme-name {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: #f4f4f5;
+  }
+
+  .scheme-pill {
+    font-size: 10.5px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.07);
+    color: #a1a1aa;
+  }
+  .scheme-card.active .scheme-pill {
+    background: rgba(96, 165, 250, 0.2);
+    color: #93c5fd;
+  }
+
+  .scheme-copy {
+    font-size: 12.5px;
+    line-height: 1.6;
+    color: #9ca3af;
+  }
+
+  .scheme-tokens {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 2px;
+  }
+
+  .token-badge {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    padding: 2px 7px;
+    border-radius: 5px;
+    background: rgba(255, 255, 255, 0.045);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    color: #a1a1aa;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .swatch {
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+  }
+
+  /* Quick restore button when user presses Esc */
+  .resummon-btn {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    padding: 9px 16px;
+    border-radius: 10px;
+    border: 1px solid rgba(128, 128, 140, 0.28);
+    background: rgba(24, 24, 28, 0.88);
+    color: #f4f4f5;
+    font-family: inherit;
+    font-size: 12.5px;
+    cursor: pointer;
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 180ms ease;
+    z-index: 10;
+  }
+  .resummon-btn.visible {
+    opacity: 1;
+    pointer-events: auto;
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- TOP CONTROL BAR -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">Q</div>
+      <div>
+        <span class="brand-title">QuickTranslate 极简浮窗原型</span>
+        <span class="brand-sub">WPF 1:1 可落地交互稿</span>
+      </div>
+    </div>
+
+    <div class="controls-group">
+      <!-- Scheme switcher -->
+      <div class="seg" role="group" aria-label="设计方案">
+        <button class="seg-btn active" data-set-scheme="quiet">A · 静谧精修<span class="tag-rec">推荐</span></button>
+        <button class="seg-btn" data-set-scheme="swiss">B · 瑞士墨韵</button>
+        <button class="seg-btn" data-set-scheme="airy">C · 轻盈浮岛</button>
+        <button class="seg-btn" data-set-scheme="original">原版对照</button>
+      </div>
+
+      <!-- Theme switcher -->
+      <div class="seg" role="group" aria-label="主题">
+        <button class="seg-btn active" data-set-theme="dual">深浅同屏</button>
+        <button class="seg-btn" data-set-theme="dark">深色</button>
+        <button class="seg-btn" data-set-theme="light">浅色</button>
+      </div>
+
+      <!-- Backdrop switcher -->
+      <div class="seg" role="group" aria-label="背景">
+        <button class="seg-btn active" data-set-backdrop="light-ide">浅色窗口背景</button>
+        <button class="seg-btn" data-set-backdrop="dark-ide">深色窗口背景</button>
+        <button class="seg-btn" data-set-backdrop="studio">纯色暗幕</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- SECOND BAR: STATE PRESETS & OPTIONS -->
+  <div class="subbar">
+    <div class="preset-row">
+      <span class="preset-label">状态预览：</span>
+      <button class="chip active" data-preset="idle">空态 (Alt+Q)</button>
+      <button class="chip" data-preset="typing">输入中</button>
+      <button class="chip" data-preset="working">流式翻译中</button>
+      <button class="chip" data-preset="ready">译文就绪</button>
+      <button class="chip" data-preset="edited">已改原文</button>
+      <button class="chip" data-preset="long">长文本滚动</button>
+      <button class="chip" data-preset="error">连接失败</button>
+      <span class="preset-label" style="margin-left:10px;">尺寸/方向：</span>
+      <button class="chip" id="toggleWidthBtn">宽度 384px</button>
+      <button class="chip" id="toggleDirBtn">向下展开 ↓</button>
+    </div>
+
+    <div class="kbd-hint-bar">
+      <span><kbd>Enter</kbd>翻译 / 粘贴</span>
+      <span><kbd>Shift+Enter</kbd>换行</span>
+      <span><kbd>Ctrl+R</kbd>重译</span>
+      <span><kbd>Esc</kbd>收起</span>
+    </div>
+  </div>
+
+  <!-- LIVE INTERACTIVE STAGE -->
+  <main class="stage-wrap" id="stage" data-backdrop="light-ide">
+    <div class="faux-desktop" aria-hidden="true">
+      <div class="faux-topbar">
+        <span>QuickT</span>
+        <span>master</span>
+        <span>PopupWindow.xaml</span>
+        <span>SettingsWindow.xaml</span>
+      </div>
+      <div class="faux-grid">
+        <div class="faux-sidebar">
+          <div class="faux-line" style="width:68%"></div>
+          <div class="faux-line" style="width:52%"></div>
+          <div class="faux-line" style="width:76%"></div>
+          <div class="faux-line" style="width:45%"></div>
+          <div class="faux-line" style="width:62%"></div>
+          <div class="faux-line" style="width:58%"></div>
+        </div>
+        <div class="faux-editor">
+          <div>// Press Alt+Q anywhere to open QuickTranslate beside the cursor</div>
+          <div>internal sealed class PopupWindow : Window &#123;</div>
+          <div>&nbsp;&nbsp;&nbsp;&nbsp;private readonly SpringValue _slide = new(480, 43.8);</div>
+          <div>&nbsp;&nbsp;&nbsp;&nbsp;public void Toggle(nint foreground) =&gt; Open(foreground, Cursor());</div>
+          <div>&nbsp;&nbsp;&nbsp;&nbsp;// Stream SSE chunks smoothly and paste back on second Enter</div>
+          <div>&#125;</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="stage-inner">
+      <div class="stage-dual" id="popupContainer">
+        <!-- Popups injected & synchronized by JS -->
+      </div>
+    </div>
+
+    <button class="resummon-btn" id="resummonBtn">按 Alt+Q 或点此重新呼出浮窗</button>
+  </main>
+
+  <!-- DESIGN RATIONALE & SCHEME COMPARISON -->
+  <section class="details-section">
+    <div class="details-inner">
+      <div class="section-head">
+        <div>
+          <h2 class="section-title">三套极简精修方案（点击卡片可立即切换体验）</h2>
+          <p class="section-desc">全部控制在纯 .NET 8 WPF 可直接实现的范围（矢量圆角、9-slice 柔和双层阴影、内高光边、平滑弹簧高度，零外部依赖）</p>
+        </div>
+      </div>
+
+      <div class="cards-grid">
+        <div class="scheme-card active" data-card-scheme="quiet">
+          <div class="scheme-card-top">
+            <span class="scheme-name">A · 静谧精修（Quiet Precision）</span>
+            <span class="scheme-pill">推荐</span>
+          </div>
+          <p class="scheme-copy">
+            最贴近你喜欢的极简气质，只去掉“粗糙感”：改用更干净的中性黑与纯白，收细边框并加 1px 顶部微光；阴影改为宽柔弥散投影；把混在占位符里的 <code>Enter 翻译</code> 独立成右侧一枚克制微缩键帽；展开后译文变为主视觉，原文自动轻微退暗，底部按钮改为无框幽灵小按钮。
+          </p>
+          <div class="scheme-tokens">
+            <span class="token-badge"><span class="swatch" style="background:#16171a"></span>#16171A</span>
+            <span class="token-badge"><span class="swatch" style="background:#ffffff"></span>#FFFFFF</span>
+            <span class="token-badge">R 13px</span>
+            <span class="token-badge">无框幽灵按钮</span>
+            <span class="token-badge">流光分割线</span>
+          </div>
+        </div>
+
+        <div class="scheme-card" data-card-scheme="swiss">
+          <div class="scheme-card-top">
+            <span class="scheme-name">B · 瑞士墨韵（Swiss Ink）</span>
+            <span class="scheme-pill">极客工具感</span>
+          </div>
+          <p class="scheme-copy">
+            参考 Linear / Raycast 的冷静克制路线：更利落的 <code>10px</code> 圆角、纯石墨黑/纸白、全宽 1px 细分割线，并把状态与操作收纳进底部一条极薄的微沉底栏（Footer Bar），让原文与译文区域彻底干净，没有任何控件干扰阅读。
+          </p>
+          <div class="scheme-tokens">
+            <span class="token-badge"><span class="swatch" style="background:#141416"></span>#141416</span>
+            <span class="token-badge"><span class="swatch" style="background:#f8f9fb"></span>微沉底栏</span>
+            <span class="token-badge">R 10px</span>
+            <span class="token-badge">等宽键帽提示</span>
+          </div>
+        </div>
+
+        <div class="scheme-card" data-card-scheme="airy">
+          <div class="scheme-card-top">
+            <span class="scheme-name">C · 轻盈浮岛（Airy Island）</span>
+            <span class="scheme-pill">轻快聊天气质</span>
+          </div>
+          <p class="scheme-copy">
+            空态时是一枚更圆润轻盈的胶囊浮岛（<code>22px</code> 圆角），左侧一点极细状态圆点随状态变色呼吸；按下 Enter 展开译文时平滑形变为 <code>16px</code> 卡片，译文区带有极淡的浅底托区分，胶囊式微按钮手感更温和。
+          </p>
+          <div class="scheme-tokens">
+            <span class="token-badge"><span class="swatch" style="background:#191a1e"></span>#191A1E</span>
+            <span class="token-badge">R 22→16px</span>
+            <span class="token-badge">淡底译文托盘</span>
+            <span class="token-badge">胶囊形变</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div class="stage-toast" id="toast">
+  <span class="toast-dot"></span>
+  <span id="toastText">已自动粘贴回原窗口</span>
+</div>
+
+<script>
+(() => {
+  const SAMPLE_MAP = [
+    {
+      match: /延迟|会议|晚|十分钟|推迟/,
+      en: "Sorry, could we push the meeting back by 10 minutes? I'm just wrapping up a quick call."
+    },
+    {
+      match: /重构|动画|流畅|丝滑|性能/,
+      en: "I refactored the popup height transition to use a spring curve—it feels much smoother now with zero layout jitter."
+    },
+    {
+      match: /你好|在吗|麻烦|帮我|看一下/,
+      en: "Hey! Could you take a quick look at this PR when you have a moment? No rush at all."
+    },
+    {
+      match: /长|滚动|文档|安全|设计|详细/,
+      en: "QuickTranslate stays quietly in the Windows system tray and opens right beside your cursor with Alt+Q. Type in Chinese, hit Enter for live streaming translation, tweak the wording anytime, and press Enter once more to paste directly back into the active app—keeping your hands on the keyboard the entire time."
+    }
+  ];
+
+  const PRESET_DATA = {
+    idle: {
+      source: "",
+      preview: "",
+      expanded: false,
+      state: "idle",
+      tone: "neutral",
+      status: ""
+    },
+    typing: {
+      source: "不好意思，会议可以往后推迟十分钟吗？我这边刚结束一个电话。",
+      preview: "",
+      expanded: false,
+      state: "typing",
+      tone: "neutral",
+      status: ""
+    },
+    working: {
+      source: "不好意思，会议可以往后推迟十分钟吗？我这边刚结束一个电话。",
+      preview: "Sorry, could we push the meeting back by 10 minutes? I'm just",
+      expanded: true,
+      state: "working",
+      tone: "working",
+      status: "翻译中…"
+    },
+    ready: {
+      source: "不好意思，会议可以往后推迟十分钟吗？我这边刚结束一个电话。",
+      preview: "Sorry, could we push the meeting back by 10 minutes? I'm just wrapping up a quick call.",
+      expanded: true,
+      state: "ready",
+      tone: "ready",
+      status: "ready"
+    },
+    edited: {
+      source: "不好意思，会议可以往后推迟十五分钟吗？我这边刚结束一个电话。",
+      preview: "Sorry, could we push the meeting back by 10 minutes? I'm just wrapping up a quick call.",
+      expanded: true,
+      state: "edited",
+      tone: "neutral",
+      status: "edited"
+    },
+    long: {
+      source: "QuickTranslate 是一个常驻 Windows 系统托盘的轻量级翻译工具，在任意应用按 Alt+Q 呼出浮窗，输入中文按回车实时流式翻译，再按一次回车直接粘贴回原窗口，双手不离键盘。",
+      preview: "QuickTranslate stays quietly in the Windows system tray and opens right beside your cursor with Alt+Q. Type in Chinese, hit Enter for live streaming translation, tweak the wording anytime, and press Enter once more to paste directly back into the active app—keeping your hands on the keyboard the entire time.",
+      expanded: true,
+      state: "ready",
+      tone: "ready",
+      status: "ready"
+    },
+    error: {
+      source: "麻烦帮我看一下这个接口为什么返回 403 了？",
+      preview: "",
+      expanded: true,
+      state: "error",
+      tone: "error",
+      status: "连接失败，请检查网络和 API 设置。"
+    }
+  };
+
+  const state = {
+    scheme: "quiet",
+    themeMode: "dual", // "dual" | "dark" | "light"
+    backdrop: "light-ide",
+    width: 384,
+    upward: false,
+    dismissed: false,
+    source: "",
+    translatedSource: null,
+    preview: "",
+    expanded: false,
+    uiState: "idle", // idle | typing | working | ready | edited | error
+    tone: "neutral",
+    statusKey: "",
+    streamingTimer: null
+  };
+
+  const stage = document.getElementById("stage");
+  const container = document.getElementById("popupContainer");
+  const resummonBtn = document.getElementById("resummonBtn");
+  const toastEl = document.getElementById("toast");
+  const toastText = document.getElementById("toastText");
+  let toastTimer = null;
+
+  function showToast(msg) {
+    toastText.textContent = msg;
+    toastEl.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2000);
+  }
+
+  function pickTranslation(src) {
+    for (const item of SAMPLE_MAP) {
+      if (item.match.test(src)) return item.en;
+    }
+    return `Here is a natural, concise English rendering of your message ("${src.trim().slice(0, 24)}${src.trim().length > 24 ? "…" : ""}").`;
+  }
+
+  function stopStream() {
+    if (state.streamingTimer) {
+      clearInterval(state.streamingTimer);
+      state.streamingTimer = null;
+    }
+  }
+
+  function startTranslation() {
+    const text = state.source.trim();
+    if (!text) return;
+    stopStream();
+    state.expanded = true;
+    state.uiState = "working";
+    state.tone = "working";
+    state.statusKey = "working";
+    state.preview = "";
+    state.translatedSource = null;
+    syncCards();
+
+    const target = pickTranslation(text);
+    const tokens = target.match(/\S+\s*/g) || [target];
+    let idx = 0;
+
+    setTimeout(() => {
+      if (state.uiState !== "working") return;
+      state.streamingTimer = setInterval(() => {
+        if (idx >= tokens.length) {
+          stopStream();
+          state.translatedSource = state.source;
+          state.uiState = "ready";
+          state.tone = "ready";
+          state.statusKey = "ready";
+          syncCards();
+          return;
+        }
+        state.preview += tokens[idx++];
+        syncCards(true);
+      }, 46);
+    }, 240);
+  }
+
+  function buildCardMarkup(theme) {
+    const label = theme === "dark" ? "Dark 深色" : "Light 浅色";
+    return `
+      <div class="popup-slot" data-slot-theme="${theme}">
+        ${state.themeMode === "dual" ? `<div class="slot-caption">${label}</div>` : ""}
+        <div class="qt-shell ${state.upward ? "upward" : ""} ${state.dismissed ? "dismissed" : ""}" style="--card-w:${state.width}px">
+          <div class="qt-card ${state.upward ? "upward" : ""}" data-scheme="${state.scheme}" data-theme="${theme}" data-state="idle" data-tone="neutral">
+            <div class="qt-source-row">
+              <span class="qt-lead-indicator" aria-hidden="true"></span>
+              <div class="qt-source-wrap">
+                <textarea class="qt-textarea" rows="1" spellcheck="false" placeholder="输入想说的话…"></textarea>
+              </div>
+              <button class="qt-enter-cue" type="button" title="按 Enter 翻译">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12.5 3.5v4a2 2 0 0 1-2 2h-7"/>
+                  <path d="M6 7 3.5 9.5 6 12"/>
+                </svg>
+                <span class="qt-cue-label">Enter</span>
+              </button>
+            </div>
+
+            <div class="qt-preview-collapse">
+              <div class="qt-preview-inner">
+                <div class="qt-divider-wrap">
+                  <div class="qt-shimmer"></div>
+                </div>
+                <div class="qt-preview-body">
+                  <div class="qt-result-wrap">
+                    <div class="qt-result-text"></div>
+                  </div>
+                  <div class="qt-actions">
+                    <div class="qt-status">
+                      <span class="qt-status-dot"></span>
+                      <span class="qt-status-text"></span>
+                    </div>
+                    <div class="qt-btn-group">
+                      <button class="qt-action-btn" data-action="retry" type="button" title="Ctrl+R 重新翻译">
+                        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                          <path d="M13 8a5 5 0 1 1-1.35-3.42"/>
+                          <path d="M13 3.2v2.6h-2.6"/>
+                        </svg>
+                        <span>重试</span>
+                      </button>
+                      <button class="qt-action-btn" data-action="copy" type="button" title="仅复制到剪贴板">
+                        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                          <rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.6"/>
+                          <path d="M3.5 10.5H3a1.5 1.5 0 0 1-1.5-1.5V3A1.5 1.5 0 0 1 3 1.5h6A1.5 1.5 0 0 1 10.5 3v.5"/>
+                        </svg>
+                        <span>复制</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderSlots() {
+    const themes = state.themeMode === "dual" ? ["dark", "light"] : [state.themeMode];
+    container.innerHTML = themes.map(buildCardMarkup).join("");
+    bindCardEvents();
+    syncCards();
+  }
+
+  function autoResize(el) {
+    el.style.height = "auto";
+    el.style.height = Math.min(92, Math.max(22, el.scrollHeight)) + "px";
+  }
+
+  function bindCardEvents() {
+    container.querySelectorAll(".qt-card").forEach((card) => {
+      const textarea = card.querySelector(".qt-textarea");
+      const cueBtn = card.querySelector(".qt-enter-cue");
+      const retryBtn = card.querySelector('[data-action="retry"]');
+      const copyBtn = card.querySelector('[data-action="copy"]');
+
+      textarea.addEventListener("input", () => {
+        state.source = textarea.value;
+        if (state.uiState === "working") {
+          // keep streaming, user edited source
+        } else if (state.expanded && state.translatedSource !== null) {
+          if (!state.source.trim()) {
+            state.uiState = "edited";
+            state.tone = "neutral";
+            state.statusKey = "empty";
+          } else if (state.source === state.translatedSource) {
+            state.uiState = "ready";
+            state.tone = "ready";
+            state.statusKey = "ready";
+          } else {
+            state.uiState = "edited";
+            state.tone = "neutral";
+            state.statusKey = "edited";
+          }
+        } else {
+          state.uiState = state.source.trim() ? "typing" : "idle";
+        }
+        clearPresetChips();
+        syncCards(false, textarea);
+      });
+
+      textarea.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          dismissPopup();
+          return;
+        }
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "r") {
+          e.preventDefault();
+          startTranslation();
+          return;
+        }
+        if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+          e.preventDefault();
+          if (state.uiState === "ready" && state.source === state.translatedSource) {
+            showToast("已将译文自动粘贴回原窗口（按 Alt+Q 重新呼出）");
+            dismissPopup();
+          } else {
+            startTranslation();
+          }
+        }
+      });
+
+      cueBtn.addEventListener("click", () => {
+        if (!state.source.trim()) {
+          textarea.focus();
+          return;
+        }
+        if (state.uiState === "ready" && state.source === state.translatedSource) {
+          showToast("已将译文自动粘贴回原窗口");
+          dismissPopup();
+        } else {
+          startTranslation();
+        }
+      });
+
+      retryBtn.addEventListener("click", () => startTranslation());
+      copyBtn.addEventListener("click", () => {
+        if (!state.preview) return;
+        navigator.clipboard?.writeText(state.preview).catch(() => {});
+        state.statusKey = "copied";
+        state.tone = "ready";
+        syncCards();
+        showToast("译文已复制到剪贴板");
+      });
+    });
+  }
+
+  function renderStatusHTML(isOriginal) {
+    if (isOriginal) {
+      if (state.statusKey === "working") return "翻译中…";
+      if (state.statusKey === "ready") return "就绪 · Enter 粘贴";
+      if (state.statusKey === "edited") return "原文已修改 · Enter 重译";
+      if (state.statusKey === "empty") return "输入原文 · Enter 翻译";
+      if (state.statusKey === "copied") return "已复制到剪贴板";
+      return state.statusKey || "";
+    }
+    if (state.statusKey === "working") return `<span>翻译中…</span>`;
+    if (state.statusKey === "ready") return `<span>就绪</span><span class="qt-mini-kbd">↵ 粘贴</span>`;
+    if (state.statusKey === "edited") return `<span>原文已改</span><span class="qt-mini-kbd">↵ 重译</span>`;
+    if (state.statusKey === "empty") return `<span>输入原文</span><span class="qt-mini-kbd">↵ 翻译</span>`;
+    if (state.statusKey === "copied") return `<span>已复制到剪贴板</span>`;
+    return `<span>${state.statusKey || ""}</span>`;
+  }
+
+  function syncCards(isStreamingTick = false, activeTextarea = null) {
+    const isOriginal = state.scheme === "original";
+    resummonBtn.classList.toggle("visible", state.dismissed);
+
+    container.querySelectorAll(".qt-shell").forEach((shell) => {
+      shell.style.setProperty("--card-w", state.width + "px");
+      shell.classList.toggle("upward", state.upward);
+      shell.classList.toggle("dismissed", state.dismissed);
+
+      const card = shell.querySelector(".qt-card");
+      card.dataset.scheme = state.scheme;
+      card.dataset.state = state.uiState;
+      card.dataset.tone = state.tone;
+      card.classList.toggle("upward", state.upward);
+      card.classList.toggle("expanded", state.expanded);
+      card.classList.toggle("has-ready", state.uiState === "ready");
+
+      const textarea = card.querySelector(".qt-textarea");
+      textarea.placeholder = isOriginal ? "输入想说的话，Enter 翻译…" : "输入想说的话…";
+      if (textarea !== activeTextarea && textarea.value !== state.source) {
+        textarea.value = state.source;
+      }
+      autoResize(textarea);
+
+      // Right cue keycap visibility & style
+      const cue = card.querySelector(".qt-enter-cue");
+      const cueLabel = cue.querySelector(".qt-cue-label");
+      if (state.expanded) {
+        cue.classList.add("hidden");
+      } else {
+        cue.classList.remove("hidden");
+        const hasText = state.source.trim().length > 0;
+        cue.classList.toggle("active-accent", hasText);
+        cueLabel.textContent = hasText ? "翻译" : "Enter";
+      }
+
+      // Result text
+      const resultWrap = card.querySelector(".qt-result-wrap");
+      const resultEl = card.querySelector(".qt-result-text");
+      const hasPreview = state.preview.length > 0;
+      resultWrap.classList.toggle("has-text", hasPreview);
+      if (hasPreview) {
+        if (state.uiState === "working") {
+          resultEl.innerHTML = escapeHtml(state.preview) + '<span class="qt-stream-cursor"></span>';
+        } else {
+          resultEl.textContent = state.preview;
+        }
+        if (isStreamingTick) {
+          resultEl.scrollTop = resultEl.scrollHeight;
+        }
+      } else {
+        resultEl.textContent = "";
+      }
+
+      // Status & buttons
+      card.querySelector(".qt-status-text").innerHTML = renderStatusHTML(isOriginal);
+      const copyBtn = card.querySelector('[data-action="copy"]');
+      copyBtn.disabled = !(state.uiState === "ready" || state.uiState === "edited") || !hasPreview;
+      copyBtn.querySelector("span").textContent = isOriginal ? "仅复制" : "复制";
+    });
+  }
+
+  function escapeHtml(s) {
+    return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  function dismissPopup() {
+    stopStream();
+    state.dismissed = true;
+    syncCards();
+  }
+
+  function resummonPopup() {
+    state.dismissed = false;
+    syncCards();
+    const first = container.querySelector(".qt-textarea");
+    if (first) first.focus();
+  }
+
+  function applyPreset(key) {
+    stopStream();
+    const p = PRESET_DATA[key];
+    if (!p) return;
+    state.dismissed = false;
+    state.source = p.source;
+    state.preview = p.preview;
+    state.expanded = p.expanded;
+    state.uiState = p.state;
+    state.tone = p.tone;
+    state.statusKey = p.status;
+    state.translatedSource = p.state === "ready" ? p.source : (p.state === "edited" ? PRESET_DATA.ready.source : null);
+
+    document.querySelectorAll("[data-preset]").forEach((b) =>
+      b.classList.toggle("active", b.dataset.preset === key)
+    );
+    syncCards();
+  }
+
+  function clearPresetChips() {
+    document.querySelectorAll("[data-preset]").forEach((b) => b.classList.remove("active"));
+  }
+
+  function setScheme(scheme) {
+    state.scheme = scheme;
+    document.querySelectorAll("[data-set-scheme]").forEach((b) =>
+      b.classList.toggle("active", b.dataset.setScheme === scheme)
+    );
+    document.querySelectorAll("[data-card-scheme]").forEach((c) =>
+      c.classList.toggle("active", c.dataset.cardScheme === scheme)
+    );
+    syncCards();
+  }
+
+  // Bind topbar & controls
+  document.querySelectorAll("[data-set-scheme]").forEach((btn) =>
+    btn.addEventListener("click", () => setScheme(btn.dataset.setScheme))
+  );
+  document.querySelectorAll("[data-card-scheme]").forEach((card) =>
+    card.addEventListener("click", () => {
+      setScheme(card.dataset.cardScheme);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    })
+  );
+
+  document.querySelectorAll("[data-set-theme]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      state.themeMode = btn.dataset.setTheme;
+      document.querySelectorAll("[data-set-theme]").forEach((b) =>
+        b.classList.toggle("active", b === btn)
+      );
+      renderSlots();
+    })
+  );
+
+  document.querySelectorAll("[data-set-backdrop]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      state.backdrop = btn.dataset.setBackdrop;
+      stage.dataset.backdrop = state.backdrop;
+      document.querySelectorAll("[data-set-backdrop]").forEach((b) =>
+        b.classList.toggle("active", b === btn)
+      );
+    })
+  );
+
+  document.querySelectorAll("[data-preset]").forEach((btn) =>
+    btn.addEventListener("click", () => applyPreset(btn.dataset.preset))
+  );
+
+  const toggleWidthBtn = document.getElementById("toggleWidthBtn");
+  toggleWidthBtn.addEventListener("click", () => {
+    state.width = state.width === 384 ? 360 : 384;
+    toggleWidthBtn.textContent = `宽度 ${state.width}px`;
+    toggleWidthBtn.classList.toggle("active", state.width !== 384);
+    syncCards();
+  });
+
+  const toggleDirBtn = document.getElementById("toggleDirBtn");
+  toggleDirBtn.addEventListener("click", () => {
+    state.upward = !state.upward;
+    toggleDirBtn.textContent = state.upward ? "向上展开 ↑" : "向下展开 ↓";
+    toggleDirBtn.classList.toggle("active", state.upward);
+    syncCards();
+  });
+
+  resummonBtn.addEventListener("click", resummonPopup);
+
+  // Global Alt+Q shortcut inside the prototype!
+  window.addEventListener("keydown", (e) => {
+    if (e.altKey && e.key.toLowerCase() === "q") {
+      e.preventDefault();
+      if (state.dismissed) resummonPopup();
+      else dismissPopup();
+    }
+  });
+
+  // Initial render
+  renderSlots();
+  applyPreset("idle");
+})();
+</script>
+</body>
+</html>

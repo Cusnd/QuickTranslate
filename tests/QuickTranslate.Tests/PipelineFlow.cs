@@ -3,6 +3,7 @@ using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Text;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -57,12 +58,46 @@ internal static partial class Program
             Check(PressEnter(popup, Keyboard.PreviewKeyDownEvent));
             CheckPreviewAtRest(popup);
             Check(!popup.StatusDot.HasAnimatedProperties && popup.StatusDot.Opacity == 1);
+            Check(!popup.StreamingCursor.IsVisible);
+            var footerMargin = popup.ActionsRow.Margin;
             await burst.TailRequested.Task.WaitAsync(TimeSpan.FromSeconds(5));
             var latency = await input.Task.WaitAsync(TimeSpan.FromSeconds(5));
             await Until(() => popup.PreviewBox.Text == expected);
             Check(!popup.CopyButton.IsEnabled);
+            Equal(new Thickness(16, 5, 12, 10), footerMargin);
+            Equal(footerMargin, popup.ActionsRow.Margin);
+            await Until(() => popup.StreamingCursor.IsVisible);
+            CheckStreamingCursor(popup);
+            popup.SourceBox.Text = "edited during stream";
+            Equal(popup.FindResource("Accent"), popup.LeadDot.Fill);
+            Equal(popup.FindResource("AccentSoft"), popup.LeadHalo.Fill);
+            popup.SourceBox.Text = "burst";
+            animationEnabled = true;
+            popup.ApplyAnimationPreference();
+            await Until(() => popup.IsMotionRunning && popup.ShimmerBar.Opacity > .5 && popup.LeadIndicator.PulseOpacity < .95);
+            Equal(popup.LeadIndicator.PulseOpacity, popup.StatusIndicator.PulseOpacity);
+            double shimmerOffset = popup.ShimmerSlide.X;
+            await Until(() => Math.Abs(popup.ShimmerSlide.X - shimmerOffset) > 1);
+            animationEnabled = false;
+            popup.ApplyAnimationPreference();
+            Check(!popup.IsMotionRunning && popup.ShimmerBar.Opacity == 0 &&
+                popup.LeadIndicator.PulseOpacity == 1 && popup.StatusIndicator.PulseOpacity == 1);
+            CheckStreamingCursor(popup);
+            animationEnabled = true;
+            popup.ApplyAnimationPreference();
+            await Until(() => popup.IsMotionRunning && popup.ShimmerBar.Opacity > .5 && popup.LeadIndicator.PulseOpacity < .95);
+            Equal(popup.LeadIndicator.PulseOpacity, popup.StatusIndicator.PulseOpacity);
+            double CursorOpacity() => popup.StreamingCursor.Opacity * popup.StreamingCursor.Fill.Opacity;
+            double cursorOpacity = CursorOpacity();
+            await Until(() => Math.Abs(CursorOpacity() - cursorOpacity) > .08);
+            animationEnabled = false;
+            popup.ApplyAnimationPreference();
             burst.ReleaseTail.SetResult();
             await Until(() => popup.CopyButton.IsEnabled);
+            Check(!popup.StreamingCursor.IsVisible && !popup.IsMotionRunning && popup.StreamingCursor.Fill.IsFrozen);
+            Check(popup.LeadIndicator.PulseOpacity == 1 && popup.StatusIndicator.PulseOpacity == 1);
+            Equal(popup.FindResource("ReadySoft"), popup.LeadHalo.Fill);
+            Equal(popup.FindResource("ReadySoft"), popup.StatusHalo.Fill);
             popup.PreviewBox.TextChanged -= CountBatch;
             popup.CopyButton.IsEnabledChanged -= OnCopyEnabled;
             Check(readyWithFinalText && batches < chunks / 4 && latency < TimeSpan.FromSeconds(1));
@@ -93,6 +128,7 @@ internal static partial class Program
             Equal("Hello", popup.PreviewBox.Text);
             Check(popup.CopyButton.IsEnabled);
             Check(!popup.IsMotionRunning);
+            await CheckScrolledStreamingCursor(popup, responses);
             popup.Dismiss(false, immediate: true);
             animationEnabled = true;
             var opening = popup.ShowCardAsync();
@@ -102,10 +138,70 @@ internal static partial class Program
             await popup.ShowCardAsync();
             Check(popup.IsMotionRunning);
             animationEnabled = false;
-            popup.ApplyReducedMotion();
+            popup.ApplyAnimationPreference();
             Check(!popup.IsMotionRunning && popup.CardRoot.Opacity == 1 && popup.CardSlide.Y == 0);
         }
         finally { popup.Close(); }
+    }
+
+    private static void CheckStreamingCursor(PopupWindow popup)
+    {
+        var cursor = popup.StreamingCursor;
+        popup.UpdateLayout();
+        Check(cursor.IsVisible && cursor.Opacity > 0 && !cursor.IsHitTestVisible);
+        Check(!cursor.HasAnimatedProperties && !cursor.RenderTransform.HasAnimatedProperties);
+        Equal(2.0, cursor.Width);
+        Equal(14.0, cursor.Height);
+        Equal(popup.FindResource("Accent"), cursor.Fill);
+        var box = popup.PreviewBox;
+        Rect tail = box.GetRectFromCharacterIndex(box.Text.Length, trailingEdge: true);
+        Point origin = cursor.TranslatePoint(new Point(), box);
+        Check(!tail.IsEmpty && Math.Abs(origin.X - tail.Right) <= 4);
+        Check(Math.Abs(origin.Y + cursor.ActualHeight / 2 - (tail.Y + tail.Height / 2 + 2)) <= .5);
+        Check(origin.X >= 0 && origin.X + cursor.ActualWidth <= box.ActualWidth + 1 &&
+              origin.Y >= -1 && origin.Y + cursor.ActualHeight <= box.ActualHeight + 1);
+    }
+
+    private static async Task CheckScrolledStreamingCursor(PopupWindow popup, Queue<HttpContent> responses)
+    {
+        // Measure a full line using this machine's font and DPI before streaming it at the bottom.
+        var box = popup.PreviewBox;
+        box.Text = new string('i', 256);
+        popup.UpdateLayout();
+        Check(box.LineCount >= 2);
+        string fullLine = box.GetLineText(0);
+        foreach (string lastLine in new[] { fullLine, "Trailing spaces" + new string(' ', 128) })
+            await StreamRightEdge(popup, responses, lastLine);
+    }
+
+    private static async Task StreamRightEdge(PopupWindow popup, Queue<HttpContent> responses, string lastLine)
+    {
+        var box = popup.PreviewBox;
+        string text = string.Concat(Enumerable.Repeat("A preview line\n", 11)) + lastLine;
+        string delta = JsonSerializer.Serialize(new { choices = new[] { new { delta = new { content = text } } } });
+        using var stream = new HeldSseStream($"data: {delta}\n\n", Done);
+        responses.Enqueue(new StreamContent(stream));
+        var translate = popup.ShowCardAsync("full-width streaming line");
+        try
+        {
+            var scroll = ContentHost(box);
+            await Until(() => popup.StreamingCursor.IsVisible && box.Text.EndsWith(lastLine, StringComparison.Ordinal) &&
+                scroll.ScrollableHeight > 0 &&
+                scroll.ScrollableHeight - scroll.VerticalOffset <= 1);
+            var thumb = CheckOverlay(scroll).Thumb;
+            var thumbBounds = thumb.TransformToAncestor(box).TransformBounds(new Rect(thumb.RenderSize));
+            var cursor = popup.StreamingCursor;
+            var cursorBounds = new Rect(cursor.TranslatePoint(new Point(), box), cursor.RenderSize);
+            Check(cursorBounds.Bottom > thumbBounds.Top && cursorBounds.Top < thumbBounds.Bottom);
+            // The thumb's whole hit area includes its wider hover rendering.
+            double gap = thumbBounds.Left - cursorBounds.Right;
+            Check(gap >= 0 && gap <= 10);
+        }
+        finally
+        {
+            stream.ReleaseTail.TrySetResult();
+            await translate;
+        }
     }
 
     private sealed class HeldCapture(Action onCapture) : ISelectionCapture

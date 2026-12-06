@@ -130,10 +130,12 @@
     <Style TargetType="TextBox" BasedOn="{StaticResource TextFieldStyle}">
       <Setter Property="CaretBrush" Value="{DynamicResource Accent}"/>
       <Setter Property="SelectionBrush" Value="{DynamicResource FieldSelection}"/>
+      <Setter Property="SelectionOpacity" Value="1"/>
     </Style>
     <Style TargetType="PasswordBox" BasedOn="{StaticResource TextFieldStyle}">
       <Setter Property="CaretBrush" Value="{DynamicResource Accent}"/>
       <Setter Property="SelectionBrush" Value="{DynamicResource FieldSelection}"/>
+      <Setter Property="SelectionOpacity" Value="1"/>
     </Style>
     <Style TargetType="ComboBoxItem">
       <Setter Property="Foreground" Value="{DynamicResource Ink}"/>

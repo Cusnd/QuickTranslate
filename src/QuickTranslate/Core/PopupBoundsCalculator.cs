@@ -20,6 +20,20 @@ internal static class PopupBoundsCalculator
         return (new Rectangle(x, y, width, height), up);
     }
 
+    internal static (Rectangle CanvasBounds, Rectangle BodyBounds, bool OpensUpward) PlaceCardCanvas(
+        Point anchor, Rectangle work, Size maximumBody, int cursorOffsetPx,
+        int gutterLeft, int gutterTop, int gutterRight, int gutterBottom)
+    {
+        var (body, up) = PlaceCanvas(anchor, work, maximumBody, cursorOffsetPx);
+        // Only the shadow may run out of space at a work-area edge.
+        var canvas = Rectangle.FromLTRB(
+            Math.Max(work.Left, body.Left - gutterLeft),
+            Math.Max(work.Top, body.Top - gutterTop),
+            Math.Min(work.Right, body.Right + gutterRight),
+            Math.Min(work.Bottom, body.Bottom + gutterBottom));
+        return (canvas, body, up);
+    }
+
     // All coordinates, including negative virtual desktop origins, are physical pixels.
     public static Rectangle Place(Point cursor, Rectangle work, Size window, double dpiScale)
     {

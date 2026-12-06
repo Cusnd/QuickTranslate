@@ -2,8 +2,11 @@ using System.Net;
 using System.Net.Http;
 using System.IO;
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using QuickTranslate.Core;
 using QuickTranslate.Windows;
@@ -87,6 +90,18 @@ internal static partial class Program
             Check(!popup.CopyButton.Focusable && !popup.CopyButton.IsEnabled);
             Equal(Visibility.Collapsed, popup.PreviewHost.Visibility);
             Check(!popup.IsActive && !popup.IsKeyboardFocusWithin);
+            Equal("按 Enter 翻译", AccessibleName(popup.EnterCueButton));
+            // Observe the normal empty-cue focus request without activating this offscreen test window.
+            bool requestedEditorFocus = false;
+            void ObserveFocus(object sender, KeyboardFocusChangedEventArgs e)
+            {
+                requestedEditorFocus = true;
+                e.Handled = true;
+            }
+            popup.SourceBox.PreviewGotKeyboardFocus += ObserveFocus;
+            try { popup.EnterCueButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); }
+            finally { popup.SourceBox.PreviewGotKeyboardFocus -= ObserveFocus; }
+            Check(requestedEditorFocus && requests == 0 && popup.PreviewHost.Visibility == Visibility.Collapsed);
 
             const string configWarning = "config.json 无效，请先打开设置修复或保存配置。";
             foreach (string damaged in new[] { "{", """{"hotkey":"Ctrl+V"}""" })
@@ -96,6 +111,7 @@ internal static partial class Program
                 popup.SourceBox.Text = "私密草稿";
                 Check(Enter(Keyboard.PreviewKeyDownEvent));
                 Equal(configWarning, popup.Status.Text);
+                Equal(configWarning, AccessibleName(popup.Status));
                 Check(!popup.CopyButton.IsEnabled && requests == 0);
             }
             // An immediate Enter reveals the preview while the whole card is still sliding.
@@ -114,9 +130,14 @@ internal static partial class Program
             Equal(Visibility.Collapsed, popup.PreviewHost.Visibility);
             await Until(() => !popup.IsMotionRunning);
             double compactHeight = popup.ContentClip.Rect.Height, canvasHeight = popup.ActualHeight;
+            CheckNativeCardHits(popup);
 
             // Edit the source as soon as the first streamed text reaches the preview.
+            popup.SourceBox.Text = "原文零";
+            await Until(() => !popup.IsMotionRunning);
             popup.SourceBox.Text = "原文一";
+            Check(!popup.IsMotionRunning);
+            Equal("翻译", AccessibleName(popup.EnterCueButton));
             void EditDuringStream(object sender, TextChangedEventArgs e)
             {
                 popup.PreviewBox.TextChanged -= EditDuringStream;
@@ -131,8 +152,10 @@ internal static partial class Program
                 firstFrame.TrySetResult(popup.ContentClip.Rect.Height);
             }
             CompositionTarget.Rendering += OnRender;
-            Check(Enter(Keyboard.PreviewKeyDownEvent));
+            popup.EnterCueButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Equal(Visibility.Visible, popup.PreviewHost.Visibility);
+            Equal("重试", AccessibleName(popup.RetryButton));
+            Equal("复制", AccessibleName(popup.CopyButton));
             Check(!popup.PreviewSlide.HasAnimatedProperties && !popup.PreviewPanel.HasAnimatedProperties);
             Check(!popup.PreviewHost.HasAnimatedProperties && popup.PreviewPanel.Opacity == 0);
             popup.UpdateLayout();
@@ -143,39 +166,61 @@ internal static partial class Program
             Check(firstHeight < popup.ContentClip.Rect.Height);
             Equal(canvasHeight, popup.ActualHeight);
             await Until(() => Volatile.Read(ref requests) == 1);
+            await Until(() => ((SolidColorBrush)popup.LeadDot.Fill).Color == ((SolidColorBrush)popup.FindResource("Accent")).Color);
+            Equal(popup.FindResource("AccentSoft"), popup.LeadHalo.Fill);
             Check(!Enter(Keyboard.PreviewKeyUpEvent));
             Check(Enter(Keyboard.PreviewKeyDownEvent)); // Same draft while the first request is still pending.
             releaseResponse.SetResult();
             await Until(() => popup.CopyButton.IsEnabled);
             Equal("Hello", popup.PreviewBox.Text);
-            Equal("原文已修改 · Enter 重译", popup.Status.Text);
+            Equal("原文已改", popup.Status.Text);
+            Equal("↵ 重译", popup.StatusKeycapText.Text);
+            Equal("原文已改，Enter 重译", AccessibleName(popup.Status));
+            Equal(AutomationLiveSetting.Polite, AutomationProperties.GetLiveSetting(popup.Status));
+            Equal(Visibility.Visible, popup.StatusKeycap.Visibility);
             Check(popup.PreviewBox.IsReadOnly);
 
             popup.SourceBox.Text = "原文一";
-            Equal("就绪 · Enter 复制", popup.Status.Text);
+            Equal("就绪", popup.Status.Text);
+            Equal("↵ 复制", popup.StatusKeycapText.Text);
+            Equal("就绪，Enter 复制", AccessibleName(popup.Status));
+            Equal(Visibility.Visible, popup.StatusKeycap.Visibility);
             Check(Enter(Keyboard.PreviewKeyDownEvent));
             Equal(1, requests);
             popup.SourceBox.Text = " ";
-            Equal("输入原文 · Enter 翻译", popup.Status.Text);
+            Equal("输入原文", popup.Status.Text);
+            Equal("↵ 翻译", popup.StatusKeycapText.Text);
+            Equal("输入原文，Enter 翻译", AccessibleName(popup.Status));
+            Equal(Visibility.Visible, popup.StatusKeycap.Visibility);
             Check(!Enter(Keyboard.PreviewKeyUpEvent));
             Check(popup.IsVisible && popup.CopyButton.IsEnabled);
 
             popup.SourceBox.Text = "原文二";
-            Equal("原文已修改 · Enter 重译", popup.Status.Text);
+            Equal("原文已改", popup.Status.Text);
+            Equal("↵ 重译", popup.StatusKeycapText.Text);
             response = Hello; // The stream ends before [DONE].
             Check(Enter(Keyboard.PreviewKeyDownEvent));
             await Until(() => popup.Status.Text != "翻译中…");
             Equal(2, requests);
             Equal("Hello", popup.PreviewBox.Text);
             Check(!popup.CopyButton.IsEnabled);
+            await Until(() => !popup.IsMotionRunning);
+            Equal(popup.FindResource("LeadDotIdle"), popup.LeadDot.Fill);
+            Equal(popup.FindResource("TransparentBrush"), popup.LeadHalo.Fill);
+            Equal(popup.FindResource("ErrorInk"), popup.StatusDot.Fill);
 
             response = Hello.Replace("Hello", string.Join("\\n", Enumerable.Repeat("Hello", 20))) + Done;
             Check(Enter(Keyboard.PreviewKeyDownEvent));
             await Until(() => popup.CopyButton.IsEnabled);
             Equal(3, requests);
-            Equal("就绪 · Enter 复制", popup.Status.Text);
+            Equal("就绪", popup.Status.Text);
+            Equal("↵ 复制", popup.StatusKeycapText.Text);
             popup.UpdateLayout();
-            Check(popup.PreviewBox.ActualHeight <= 130 && popup.PreviewBox.ExtentHeight > popup.PreviewBox.ViewportHeight);
+            Equal(136.0, popup.PreviewBox.MaxHeight);
+            Check(popup.PreviewBox.ActualHeight <= 136 && popup.PreviewBox.ExtentHeight > popup.PreviewBox.ViewportHeight);
+            await Until(() => !popup.IsMotionRunning);
+            Equal(popup.FindResource("ReadyDot"), popup.LeadDot.Fill);
+            Equal(popup.FindResource("ReadySoft"), popup.LeadHalo.Fill);
 
             // While a write is waiting for the clipboard, an edit invalidates automatic confirmation.
             clipboard.Pending = new();
@@ -199,6 +244,12 @@ internal static partial class Program
             await copyOnly;
             Equal("已复制到剪贴板", popup.Status.Text);
             Check(popup.IsVisible && clipboard.Pastes == 0);
+            await Until(() => !popup.IsMotionRunning);
+            Equal(popup.FindResource("ReadyDot"), popup.StatusDot.Fill);
+            Equal(popup.FindResource("ReadySoft"), popup.StatusHalo.Fill);
+            Equal(popup.FindResource("LeadDotIdle"), popup.LeadDot.Fill);
+            Equal(popup.FindResource("TransparentBrush"), popup.LeadHalo.Fill);
+            Equal(popup.FindResource("Ink"), popup.SourceBox.Foreground);
 
             popup.SourceBox.Text = "原文二";
             clipboard.Pending = new();
@@ -206,6 +257,8 @@ internal static partial class Program
             popup.Dismiss(false, immediate: true);
             CheckCleared(popup);
             await popup.ShowCardAsync();
+            await Until(() => !popup.IsMotionRunning);
+            CheckReopenedEnterCue(popup);
             popup.SourceBox.AppendText("下一次会话");
             clipboard.Pending.SetResult(42);
             await oldSession;
@@ -265,6 +318,8 @@ internal static partial class Program
             {
                 preparedAtShow = popup.PreviewHost.Visibility == Visibility.Visible &&
                     double.IsNaN(popup.PreviewHost.Height) && popup.Status.Text == "翻译中…" &&
+                    ReferenceEquals(popup.LeadDot.Fill, popup.FindResource("Accent")) &&
+                    ReferenceEquals(popup.LeadHalo.Fill, popup.FindResource("AccentSoft")) &&
                     !popup.StatusDot.HasAnimatedProperties && popup.CardRoot.Opacity == 0;
             }
             popup.IsVisibleChanged += ObserveSeededShow;
@@ -288,13 +343,16 @@ internal static partial class Program
             Equal(4, popup.SourceBox.CaretIndex);
             Check(!popup.SourceBox.CanUndo);
             Equal("Hello", popup.PreviewBox.Text);
-            Equal("就绪 · Enter 复制", popup.Status.Text);
+            Equal("就绪", popup.Status.Text);
+            Equal("↵ 复制", popup.StatusKeycapText.Text);
             popup.SourceBox.Text = "后天开会";
-            Equal("原文已修改 · Enter 重译", popup.Status.Text);
+            Equal("原文已改", popup.Status.Text);
+            Equal("↵ 重译", popup.StatusKeycapText.Text);
             Check(popup.SourceBox.CanUndo);
             popup.SourceBox.Undo();
             Equal("明天开会", popup.SourceBox.Text);
-            Equal("就绪 · Enter 复制", popup.Status.Text);
+            Equal("就绪", popup.Status.Text);
+            Equal("↵ 复制", popup.StatusKeycapText.Text);
             int seedPastes = clipboard.Pastes;
             clipboard.Outcome = PasteOutcome.Pasted;
             clipboard.Version = 42;
@@ -329,7 +387,8 @@ internal static partial class Program
             await Until(() => Volatile.Read(ref requests) == beforeRetry + 3);
             releaseResponse.SetResult();
             await Until(() => popup.CopyButton.IsEnabled);
-            Equal("就绪 · Enter 复制", popup.Status.Text);
+            Equal("就绪", popup.Status.Text);
+            Equal("↵ 复制", popup.StatusKeycapText.Text);
             popup.Dismiss(false, immediate: true);
             await CheckSilkPopup(popup);
             await CheckBufferedStreamAndReducedMotion(config, app);
@@ -348,6 +407,42 @@ internal static partial class Program
         Equal(0.0, popup.PreviewSlide.Y);
         Equal(1.0, popup.PreviewPanel.Opacity);
     }
+
+    private static void CheckNativeCardHits(PopupWindow popup)
+    {
+        var hwnd = new WindowInteropHelper(popup).Handle;
+        nint Hit(double x, double y)
+        {
+            var screen = popup.CardStage.PointToScreen(new Point(x, y));
+            int px = checked((short)Math.Round(screen.X)), py = checked((short)Math.Round(screen.Y));
+            return SendMessageW(hwnd, 0x0084 /* WM_NCHITTEST */, 0, (py << 16) | (px & 0xffff));
+        }
+
+        double left = popup.Left, top = popup.Top, slide = popup.CardSlide.Y;
+        try
+        {
+            // Keep both negative physical coordinates inside WM_NCHITTEST's signed 16-bit range.
+            var dpi = VisualTreeHelper.GetDpi(popup);
+            popup.Left = -24000 / dpi.DpiScaleX;
+            popup.Top = -24000 / dpi.DpiScaleY;
+            popup.CardSlide.Y = 8;
+            Rect card = popup.ContentClip.Rect;
+            double centerX = card.Left + card.Width / 2;
+            Equal((nint)1 /* HTCLIENT */, Hit(centerX, card.Bottom - 2));
+            Equal((nint)(-1) /* HTTRANSPARENT */, Hit(centerX, card.Top - 2));
+            Equal((nint)(-1), Hit(card.Left + 1, card.Top + 1)); // Inside the box, outside the rounded corner.
+            Equal((nint)(-1), Hit(centerX, card.Bottom + 20));
+        }
+        finally
+        {
+            popup.CardSlide.Y = slide;
+            popup.Left = left;
+            popup.Top = top;
+        }
+    }
+
+    private static string AccessibleName(UIElement element) =>
+        UIElementAutomationPeer.CreatePeerForElement(element)!.GetName();
 
     [ThreadStatic] private static TestKeyboard? _testKeyboard;
     private sealed class TestKeyboard() : KeyboardDevice(InputManager.Current)
@@ -373,6 +468,12 @@ internal static partial class Program
     private static void CheckCleared(PopupWindow popup)
     {
         Check(!popup.CardSlide.HasAnimatedProperties && !popup.CardRoot.HasAnimatedProperties);
+        Check(!popup.IsMotionRunning && !popup.StreamingCursor.IsVisible);
+        Check(popup.LeadDot.Fill.IsFrozen && popup.LeadHalo.Fill.IsFrozen &&
+            popup.StatusDot.Fill.IsFrozen && popup.StatusHalo.Fill.IsFrozen && popup.SourceBox.Foreground.IsFrozen);
+        Check(popup.RetryButton.Background.IsFrozen && popup.RetryButton.Foreground.IsFrozen &&
+            popup.CopyButton.Background.IsFrozen && popup.CopyButton.Foreground.IsFrozen &&
+            popup.EnterCueButton.Background.IsFrozen && popup.EnterCueButton.Foreground.IsFrozen);
         Equal(0.0, popup.CardSlide.Y);
         CheckPreviewAtRest(popup);
         Equal("", popup.SourceBox.Text);

@@ -8,6 +8,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Media;
 using QuickTranslate.Core;
 using QuickTranslate.Windows;
 
@@ -91,7 +92,8 @@ internal partial class SettingsWindow : Window
         nint handle = new WindowInteropHelper(this).Handle;
         if (handle == 0) return;
         int dark = isLight ? 0 : 1;
-        int caption = isLight ? 0x00FBF7F5 : 0x00261E1C; // COLORREF (BGR)
+        var background = ((SolidColorBrush)FindResource("WindowBackground")).Color;
+        int caption = background.R | (background.G << 8) | (background.B << 16); // COLORREF
         DwmSetWindowAttribute(handle, 20, ref dark, sizeof(int));       // DWMWA_USE_IMMERSIVE_DARK_MODE
         DwmSetWindowAttribute(handle, 35, ref caption, sizeof(int));    // DWMWA_CAPTION_COLOR
     }

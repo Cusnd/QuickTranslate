@@ -7,6 +7,8 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
@@ -31,6 +33,7 @@ internal partial class PopupWindow : Window
     private System.Drawing.Point? _anchor;
     private nint _previousTarget;
     private nint _handle;
+    private HwndSource? _windowSource;
     private string? _translatedSource;
     private string? _inFlightSource;
     private CapturedSelection? _capturedSelection;
@@ -45,6 +48,10 @@ internal partial class PopupWindow : Window
         Func<bool>? animationsEnabled = null, IdleMemoryReclaimer? idle = null)
     {
         InitializeComponent();
+        Width = PopupCanvasWidth;
+        // WPF calculates its implicit MaxLines cap from font metrics, even with an explicit line height.
+        SourceBox.MaxHeight = SourceBox.MaxLines * TextBlock.GetLineHeight(SourceBox)
+            + SourceBox.Padding.Top + SourceBox.Padding.Bottom;
         _client = client;
         _config = config;
         _notify = notify;
@@ -52,6 +59,10 @@ internal partial class PopupWindow : Window
         _idle = idle;
         _animationsEnabled = animationsEnabled ?? (() => SystemParameters.ClientAreaAnimation);
         _dotColor = new BrushFade(StatusBrush(_tone), .18, brush => StatusDot.Fill = brush);
+        _dotHalo = new BrushFade(StatusHaloBrush(_tone), .18, brush => StatusHalo.Fill = brush);
+        _leadColor = new BrushFade(LeadBrush(_tone), .18, brush => LeadDot.Fill = brush);
+        _leadHalo = new BrushFade(StatusHaloBrush(_tone), .18, brush => LeadHalo.Fill = brush);
+        _sourceInk = new BrushFade((System.Windows.Media.SolidColorBrush)FindResource("Ink"), .18, brush => SourceBox.Foreground = brush);
         InitializeMotion();
         SystemParameters.StaticPropertyChanged += OnAnimationPreferenceChanged;
     }
@@ -125,6 +136,7 @@ internal partial class PopupWindow : Window
             {
                 SeedSourceText(_capturedSelection.CoreText);
                 PreviewHost.Visibility = Visibility.Visible;
+                SetEnterCueVisible(false, snap: true);
                 SetWorkingStatus();
             }
             _anchor = anchor;
@@ -136,16 +148,14 @@ internal partial class PopupWindow : Window
             }
             Show();
             if (_canvasBounds is { } initialBounds) DesktopInterop.PlaceBounds(_handle, initialBounds);
-            UpdateLayout();
-            SnapCardHeight();
+            UpdateOpeningLayout(reverseExit);
 
             if (!reverseExit && _animationsEnabled()) await PrimeTransparentFrame();
             if (session != _session || !IsVisible) return;
             if (_canvasBounds is { } bounds && DesktopInterop.BoundsOf(_handle) != bounds)
             {
                 DesktopInterop.PlaceBounds(_handle, bounds);
-                UpdateLayout();
-                SnapCardHeight();
+                UpdateOpeningLayout(reverseExit);
             }
             DesktopInterop.SetCloaked(_handle, false);
             nint active = DesktopInterop.GetForegroundWindow();
@@ -164,6 +174,13 @@ internal partial class PopupWindow : Window
         }
     }
 
+    private void UpdateOpeningLayout(bool reverseExit)
+    {
+        UpdateLayout();
+        if (reverseExit) RetargetCardHeight();
+        else SnapCardHeight();
+    }
+
     private void SeedSourceText(string text)
     {
         SourceBox.IsUndoEnabled = false;
@@ -175,6 +192,23 @@ internal partial class PopupWindow : Window
     private void OnDeactivated(object? sender, EventArgs e)
     {
         if (!_opening && !_hiding && !_closingAnim && IsVisible) Dismiss(false);
+    }
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        _windowSource = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
+        _windowSource?.AddHook(HitTestCard);
+    }
+
+    private nint HitTestCard(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
+    {
+        if (message != 0x0084 /* WM_NCHITTEST */ || !IsVisible) return 0;
+        int position = unchecked((int)lParam);
+        var screen = new Point(unchecked((short)position), position >> 16);
+        if (ContentClip.FillContains(CardStage.PointFromScreen(screen))) return 0;
+        handled = true;
+        return -1; // HTTRANSPARENT
     }
 
     public void Dismiss(bool restore, bool immediate = false)
@@ -193,6 +227,8 @@ internal partial class PopupWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        _windowSource?.RemoveHook(HitTestCard);
+        _windowSource = null;
         SystemParameters.StaticPropertyChanged -= OnAnimationPreferenceChanged;
         _session++;
         _pendingConfirm = false;
@@ -208,8 +244,14 @@ internal partial class PopupWindow : Window
 
     private void OnAnimationPreferenceChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName != nameof(SystemParameters.ClientAreaAnimation) || !IsVisible || _animationsEnabled()) return;
-        ApplyReducedMotion();
+        if (e.PropertyName == nameof(SystemParameters.ClientAreaAnimation)) ApplyAnimationPreference();
+    }
+
+    internal void ApplyAnimationPreference()
+    {
+        if (!IsVisible) return;
+        if (_animationsEnabled()) ResumeWorkingMotion();
+        else ApplyReducedMotion();
     }
 
     internal void ApplyReducedMotion()
@@ -230,14 +272,18 @@ internal partial class PopupWindow : Window
         PreviewBox.Clear();
         SetPreviewTextVisible(false);
         PreviewHost.Visibility = Visibility.Collapsed;
-        Status.Text = "";
+        SetStatus("", null, StatusTone.Neutral);
+        SetSourceDimmed(false, snap: true);
+        SetEnterCueVisible(true, snap: true);
+        UpdateEnterCueContent(hasText: false, snap: true);
         _followPreviewTail = true;
     }
 
     private void SetPreviewTextVisible(bool visible)
     {
-        PreviewBox.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-        ActionsRow.Margin = visible ? new Thickness(0, 6, 0, 0) : new Thickness(0);
+        var state = visible ? Visibility.Visible : Visibility.Collapsed;
+        ResultWrap.Visibility = state;
+        PreviewBox.Visibility = state;
     }
 
     private void HideCardImmediate()
@@ -271,6 +317,7 @@ internal partial class PopupWindow : Window
         _pendingConfirm = false;
         _translation?.Cancel();
         _translation = null;
+        UpdateLeadState();
         if (restore && DesktopInterop.IsExternal(_previousTarget)) DesktopInterop.Activate(_previousTarget);
         StartExit();
     }
@@ -279,6 +326,7 @@ internal partial class PopupWindow : Window
     {
         if (PreviewHost.Visibility == Visibility.Visible) return;
         PreviewHost.Visibility = Visibility.Visible;
+        SetEnterCueVisible(false, snap: false);
         StartPreviewReveal();
     }
 
@@ -286,20 +334,29 @@ internal partial class PopupWindow : Window
     {
         _pendingConfirm = false;
         if (_copyForPaste) _copy?.Cancel();
+        ReleaseCueWidthOnEdit();
+        bool hasText = !string.IsNullOrWhiteSpace(SourceBox.Text);
         if (Hint != null) Hint.Visibility = SourceBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        UpdateEnterCueContent(hasText, snap: _preparing || !IsVisible);
         if (_translatedSource == null || _translation != null || PreviewHost.Visibility != Visibility.Visible) return;
-        if (string.IsNullOrWhiteSpace(SourceBox.Text))
-            SetStatus("输入原文 · Enter 翻译", StatusTone.Neutral);
-        else
-            SetCompletedStatus();
+        SetCompletedStatus();
     }
 
     private void SetCompletedStatus()
     {
         if (SourceMatchesTranslation)
-            SetStatus(DesktopInterop.CanPasteTo(_previousTarget) ? "就绪 · Enter 粘贴" : "就绪 · Enter 复制", StatusTone.Ready);
+        {
+            SetSourceDimmed(true, snap: false);
+            SetStatus("就绪", DesktopInterop.CanPasteTo(_previousTarget) ? "↵ 粘贴" : "↵ 复制", StatusTone.Ready);
+        }
         else
-            SetStatus("原文已修改 · Enter 重译", StatusTone.Neutral);
+        {
+            SetSourceDimmed(false, snap: false);
+            if (string.IsNullOrWhiteSpace(SourceBox.Text))
+                SetStatus("输入原文", "↵ 翻译", StatusTone.Neutral);
+            else
+                SetStatus("原文已改", "↵ 重译", StatusTone.Neutral);
+        }
     }
 
     private async void OnKey(object sender, KeyEventArgs e)
@@ -333,6 +390,16 @@ internal partial class PopupWindow : Window
             HasReadyTranslation && SourceMatchesTranslation) await CopyResult(paste: true);
     }
 
+    private async void OnEnterCueClick(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(SourceBox.Text))
+        {
+            SourceBox.Focus();
+            return;
+        }
+        await Translate();
+    }
+
     private async void Retry(object sender, RoutedEventArgs e) => await Translate();
     private async void CopyOnly(object sender, RoutedEventArgs e) => await CopyResult(paste: false);
 
@@ -353,6 +420,7 @@ internal partial class PopupWindow : Window
         PreviewBox.Clear();
         SetPreviewTextVisible(false);
         CopyButton.IsEnabled = false;
+        SetSourceDimmed(false, snap: false);
         SetWorkingStatus();
         RevealPreview();
         try
@@ -360,14 +428,13 @@ internal partial class PopupWindow : Window
             await StreamPreviewAsync(_config(), sourceText, request);
             if (session != _session || _closingAnim || _translation != request || request.IsCancellationRequested) return;
             _translatedSource = sourceText;
-            SetCompletedStatus();
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested) { }
-        catch (OperationCanceledException) { if (session == _session && !_closingAnim && _translation == request) SetStatus("请求超时，请重试。", StatusTone.Error); }
-        catch (InvalidDataException e) { if (session == _session && !_closingAnim && _translation == request) SetStatus(e.Message, StatusTone.Error); }
+        catch (OperationCanceledException) { if (session == _session && !_closingAnim && _translation == request) SetStatus("请求超时，请重试。", null, StatusTone.Error); }
+        catch (InvalidDataException e) { if (session == _session && !_closingAnim && _translation == request) SetStatus(e.Message, null, StatusTone.Error); }
         catch (Exception e) when (e is HttpRequestException or IOException or FormatException or ArgumentException)
         {
-            if (session == _session && !_closingAnim && _translation == request) SetStatus("连接失败，请检查网络和 API 设置。", StatusTone.Error);
+            if (session == _session && !_closingAnim && _translation == request) SetStatus("连接失败，请检查网络和 API 设置。", null, StatusTone.Error);
         }
         finally
         {
@@ -375,7 +442,10 @@ internal partial class PopupWindow : Window
             {
                 _translation = null;
                 _inFlightSource = null;
-                CopyButton.IsEnabled = HasReadyTranslation;
+                bool ready = HasReadyTranslation;
+                if (ready) SetCompletedStatus();
+                else UpdateLeadState();
+                CopyButton.IsEnabled = ready;
             }
         }
     }
@@ -414,13 +484,27 @@ internal partial class PopupWindow : Window
         }
     }
 
-    private void SetWorkingStatus() => SetStatus("翻译中…", StatusTone.Working);
+    private void SetWorkingStatus() => SetStatus("翻译中…", null, StatusTone.Working);
 
-    private void SetStatus(string message, StatusTone tone = StatusTone.Neutral)
+    private void SetStatus(string message, string? keycap = null, StatusTone tone = StatusTone.Neutral)
     {
-        Status.Text = message;
-        Status.SetResourceReference(TextBlock.ForegroundProperty, tone == StatusTone.Error ? "ErrorInk" : "Muted");
+        string cue = keycap ?? "";
+        bool changed = Status.Text != message || StatusKeycapText.Text != cue;
+        if (changed)
+        {
+            Status.Text = message;
+            StatusKeycapText.Text = cue;
+            bool hasKeycap = cue.Length > 0;
+            StatusKeycap.Visibility = hasKeycap ? Visibility.Visible : Visibility.Collapsed;
+            Grid.SetColumnSpan(Status, hasKeycap ? 1 : 2);
+            AutomationProperties.SetName(Status, hasKeycap ? $"{message}，{cue.Replace("↵", "Enter")}" : "");
+            if (IsVisible && !_preparing && !_hiding && AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))
+                UIElementAutomationPeer.CreatePeerForElement(Status)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+        }
+        if (changed || (tone == StatusTone.Error) != (_tone == StatusTone.Error))
+            Status.SetResourceReference(TextBlock.ForegroundProperty, tone == StatusTone.Error ? "ErrorInk" : "Muted");
         SetStatusTone(tone);
+        UpdateLeadState();
     }
 
     internal async Task CopyResult(bool paste)
@@ -439,7 +523,7 @@ internal partial class PopupWindow : Window
             operation.Token.ThrowIfCancellationRequested();
             if (_closingAnim || session != _session || (paste && !SourceMatchesTranslation)) return;
             if (version == null) { NotifyPasteOutcome(PasteOutcome.ClipboardChanged); return; }
-            if (!paste) { SetStatus("已复制到剪贴板", StatusTone.Ready); return; }
+            if (!paste) { SetStatus("已复制到剪贴板", null, StatusTone.Ready); return; }
             var target = _previousTarget;
             _copyForPaste = false; // Clearing the committed draft on hide is not a user edit.
             HideCardImmediate();
@@ -450,7 +534,7 @@ internal partial class PopupWindow : Window
         catch (ExternalException)
         {
             if (session == _session && !_closingAnim && !operation.IsCancellationRequested)
-                SetStatus("剪贴板正忙，请重试。", StatusTone.Error);
+                SetStatus("剪贴板正忙，请重试。", null, StatusTone.Error);
         }
         finally
         {
