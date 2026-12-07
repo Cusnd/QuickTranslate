@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -15,9 +18,80 @@ internal sealed class ShadowNineSlice : FrameworkElement
     // In a short pill the top and bottom of the blurred mask overlap. A single
     // tall-card texture would cast too much shadow beneath it and at its sides.
     private static readonly int[] ProfileHeights = [46, 54, 64, 80, 104, 144];
-    private sealed record Templates(int Dpi, bool IsLight, BitmapSource[][] Profiles);
+    private sealed class Templates(int dpi, bool isLight)
+    {
+        internal int Dpi => dpi;
+        internal bool IsLight => isLight;
+        private readonly BitmapSource[]?[] _profiles = new BitmapSource[ProfileHeights.Length][];
+        private int _users;
+        private CancellationTokenSource? _worker;
+
+        internal BitmapSource[] Get(int index, CancellationToken token = default)
+        {
+            var tiles = Volatile.Read(ref _profiles[index]);
+            if (tiles != null) return tiles;
+            tiles = Bake(dpi, isLight, ProfileHeights[index], token);
+            token.ThrowIfCancellationRequested();
+            return Interlocked.CompareExchange(ref _profiles[index], tiles, null) ?? tiles;
+        }
+
+        internal void Acquire()
+        {
+            lock (_profiles)
+            {
+                _users++;
+                StartWarmup();
+            }
+        }
+
+        // Called under the entry lock. A reacquire during cancellation resumes after that worker exits.
+        private void StartWarmup()
+        {
+            if (_users == 0 || _worker != null || Array.IndexOf(_profiles, null) < 0) return;
+            var worker = _worker = new CancellationTokenSource();
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    for (int i = 0; i < _profiles.Length; i++)
+                    {
+                        worker.Token.ThrowIfCancellationRequested();
+                        Get(i, worker.Token);
+                    }
+                }
+                catch (OperationCanceledException) when (worker.IsCancellationRequested) { }
+                finally
+                {
+                    lock (_profiles)
+                    {
+                        _worker = null;
+                        if (worker.IsCancellationRequested) StartWarmup();
+                        worker.Dispose();
+                    }
+                }
+            });
+        }
+
+        internal void Release()
+        {
+            lock (_profiles)
+                if (--_users == 0) _worker?.Cancel();
+        }
+
+        internal int ReadyCount
+        {
+            get
+            {
+                int count = 0;
+                for (int i = 0; i < _profiles.Length; i++)
+                    if (Volatile.Read(ref _profiles[i]) != null) count++;
+                return count;
+            }
+        }
+    }
     private static readonly Queue<Templates> Cache = new(2);
     private Templates? _templates;
+    private Templates? _warming;
     private int _profile = -1;
     private readonly DrawingVisual _visual = new();
     private readonly ImageDrawing[] _slices = new ImageDrawing[9];
@@ -31,6 +105,7 @@ internal sealed class ShadowNineSlice : FrameworkElement
     public ShadowNineSlice()
     {
         AddVisualChild(_visual);
+        IsVisibleChanged += (_, _) => UpdateWarmup();
         RenderOptions.SetBitmapScalingMode(_visual, BitmapScalingMode.Linear);
         var drawing = new DrawingGroup();
         for (int i = 0; i < _slices.Length; i++)
@@ -70,8 +145,18 @@ internal sealed class ShadowNineSlice : FrameworkElement
         if (ReferenceEquals(templates, _templates) && profile == _profile) return;
         _templates = templates;
         _profile = profile;
-        var tiles = templates.Profiles[profile];
+        var tiles = templates.Get(profile);
         for (int i = 0; i < tiles.Length; i++) _slices[i].ImageSource = tiles[i];
+        UpdateWarmup();
+    }
+
+    private void UpdateWarmup()
+    {
+        var active = IsVisible ? _templates : null;
+        if (_warming == active) return;
+        _warming?.Release();
+        _warming = active;
+        _warming?.Acquire();
     }
 
     protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
@@ -109,21 +194,23 @@ internal sealed class ShadowNineSlice : FrameworkElement
 
     internal static BitmapSource[] TemplateForDpi(int dpi) => TemplateForDpi(dpi, false);
 
-    internal static BitmapSource[] TemplateForDpi(int dpi, bool isLight) => GetTemplates(dpi, isLight).Profiles[0];
+    internal static BitmapSource[] TemplateForDpi(int dpi, bool isLight) => GetTemplates(dpi, isLight).Get(0);
+    internal int CachedProfiles => _templates?.ReadyCount ?? 0;
 
     private static Templates GetTemplates(int dpi, bool isLight)
     {
-        foreach (var entry in Cache)
-            if (entry.Dpi == dpi && entry.IsLight == isLight) return entry;
-        var profiles = new BitmapSource[ProfileHeights.Length][];
-        for (int i = 0; i < profiles.Length; i++) profiles[i] = Bake(dpi, isLight, ProfileHeights[i]);
-        var templates = new Templates(dpi, isLight, profiles);
-        if (Cache.Count == 2) Cache.Dequeue();
-        Cache.Enqueue(templates);
-        return templates;
+        lock (Cache)
+        {
+            foreach (var entry in Cache)
+                if (entry.Dpi == dpi && entry.IsLight == isLight) return entry;
+            var templates = new Templates(dpi, isLight);
+            if (Cache.Count == 2) Cache.Dequeue();
+            Cache.Enqueue(templates);
+            return templates;
+        }
     }
 
-    private static BitmapSource[] Bake(int dpi, bool isLight, int height)
+    private static BitmapSource[] Bake(int dpi, bool isLight, int height, CancellationToken token)
     {
         // Soft shadow masks have no sharp edges. At integer zooms, one sample per DIP
         // retains the falloff and avoids quadrupling the bitmap cache at 200%.
@@ -141,9 +228,11 @@ internal sealed class ShadowNineSlice : FrameworkElement
         int half = (width + 1) / 2;
         var ambient = new float[half * rows];
         var contact = new float[ambient.Length];
-        var scratch = new float[ambient.Length];
+        var pixels = new byte[width * rows * 4];
         void BlurLayer(float[] mask, double blur, double drop, double spread)
         {
+            // The output buffer is unused until both masks have finished blurring.
+            var scratch = MemoryMarshal.Cast<byte, float>(pixels);
             double radius = ((height == ProfileHeights[0] ? CompactRadius : ExpandedRadius) + spread) * scale;
             double innerTop = top + (drop - spread) * scale, innerBottom = top + (height + drop + spread) * scale;
             for (int row = (int)Math.Floor(innerTop); row < Math.Ceiling(innerBottom); row++)
@@ -164,6 +253,7 @@ internal sealed class ShadowNineSlice : FrameworkElement
             int narrowPasses = (int)Math.Round((12 * sigma * sigma - 3 * narrow * narrow - 12 * narrow - 9) / (-4 * narrow - 4));
             for (int pass = 0; pass < 3; pass++)
             {
+                token.ThrowIfCancellationRequested();
                 int boxRadius = (narrow + (pass < narrowPasses ? 0 : 2)) / 2;
                 for (int row = 0; row < rows; row++)
                     BlurLine(mask, scratch, row * half, half, 1, boxRadius, extendEnd: true);
@@ -174,7 +264,6 @@ internal sealed class ShadowNineSlice : FrameworkElement
         BlurLayer(ambient, isLight ? 40 : 44, isLight ? 18 : 20, -10);
         BlurLayer(contact, isLight ? 12 : 14, isLight ? 4 : 6, isLight ? -2 : -4);
         float ambientOpacity = isLight ? .12f : .56f, contactOpacity = isLight ? .05f : .28f;
-        var pixels = new byte[width * rows * 4];
         for (int row = 0; row < rows; row++)
         {
             for (int col = 0; col < width; col++)
@@ -202,7 +291,7 @@ internal sealed class ShadowNineSlice : FrameworkElement
         return tiles;
     }
 
-    private static void BlurLine(float[] source, float[] target, int start, int count, int stride, int radius, bool extendEnd)
+    private static void BlurLine(ReadOnlySpan<float> source, Span<float> target, int start, int count, int stride, int radius, bool extendEnd)
     {
         float sum = 0, weight = 1f / (2 * radius + 1);
         for (int i = 0; i <= radius; i++) sum += source[start + i * stride];

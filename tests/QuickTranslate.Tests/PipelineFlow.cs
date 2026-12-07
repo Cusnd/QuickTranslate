@@ -15,6 +15,92 @@ namespace QuickTranslate.Tests;
 
 internal static partial class Program
 {
+    private sealed class DeferredSelection : ISelectionCapture
+    {
+        public readonly TaskCompletionSource<string?> Result = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int Calls { get; private set; }
+        public Task<string?> TryCaptureSelectionAsync(nint target, CancellationToken token)
+        {
+            Calls++;
+            return Result.Task; // Deliberately models a provider returning after cancellation.
+        }
+    }
+
+    private static async Task CheckHotkeyReentry(App app, AppConfig config)
+    {
+        using var http = new HttpClient(new Handler((_, _) => throw new InvalidOperationException("Unexpected translation")));
+        bool animate = true;
+        nint foreground = 1;
+        int focusRequests = 0;
+        var popup = new PopupWindow(new DeepSeekClient(http), () => config, _ => { }, new FakeClipboard(), () => animate)
+        {
+            Left = -32000, Top = -32000, Topmost = false, ShowActivated = false,
+            SetCloaked = (_, _) => false,
+            ReadForeground = () => foreground,
+            ActivateForInput = () => { focusRequests++; return true; }
+        };
+        var capture = new DeferredSelection();
+        var work = DesktopInterop.PrimaryWorkArea();
+        var above = new System.Drawing.Point(work.Right - 10, work.Bottom - 10);
+        try
+        {
+            // Cancel during cold TextStore attachment, then reuse the same HWND before its callback.
+            var abandoned = popup.ShowCardAsync(anchor: above, activate: true);
+            Check(!abandoned.IsCompleted);
+            popup.Dismiss(false, immediate: true);
+            var open = popup.ShowCardAsync(anchor: above);
+            Check(open.IsCompletedSuccessfully && popup.CardRoot.Opacity is > 0 and < 1 && popup.IsMotionRunning);
+            double initial = popup.CardRoot.Opacity;
+            var frame = new TaskCompletionSource<double>(TaskCreationOptions.RunContinuationsAsynchronously);
+            void FirstFrame(object? sender, EventArgs e) => frame.TrySetResult(popup.CardRoot.Opacity);
+            System.Windows.Media.CompositionTarget.Rendering += FirstFrame;
+            try { Check(await frame.Task.WaitAsync(TimeSpan.FromSeconds(2)) > initial); }
+            finally { System.Windows.Media.CompositionTarget.Rendering -= FirstFrame; }
+            await abandoned;
+            Equal(0, focusRequests);
+            await Until(() => !popup.IsMotionRunning);
+            Equal(1.0, popup.CardRoot.Opacity);
+            Equal(0.0, popup.CardSlide.Y);
+
+            popup.SourceBox.Text = "previous draft";
+            popup.Dismiss(false);
+            await Until(() => popup.IsExiting && popup.CardRoot.Opacity < .99);
+            double opacity = popup.CardRoot.Opacity, slide = popup.CardSlide.Y;
+            await app.HandleHotkeyAsync(foreground, above, popup, capture);
+            Check(popup.IsOpen && popup.SourceBox.Text == "" && focusRequests == 1);
+            Equal(opacity, popup.CardRoot.Opacity);
+            Equal(slide, popup.CardSlide.Y);
+            popup.Dismiss(false);
+            await app.HandleHotkeyAsync(foreground,
+                new System.Drawing.Point(work.Left + 10, work.Top + 10), popup, capture);
+            Check(popup.IsOpen && popup.CardSlide.Y < 0 && focusRequests == 2);
+            Equal(0, capture.Calls);
+
+            popup.Dismiss(false, true);
+            animate = false;
+            await popup.ShowCardAsync();
+            Check(popup.IsOpen && !popup.IsMotionRunning && popup.CardRoot.Opacity == 1 && popup.CardSlide.Y == 0);
+            popup.Dismiss(false);
+            await popup.ShowCardAsync(activate: true, expectedForeground: foreground + 1);
+            Check(!popup.IsVisible && focusRequests == 2);
+            var late = app.HandleHotkeyAsync(DesktopInterop.GetForegroundWindow(), above, popup, capture);
+            await app.HandleHotkeyAsync(DesktopInterop.GetForegroundWindow(), above, popup, capture);
+            var newer = new DeferredSelection();
+            int windowCount = app.Windows.Count;
+            var pending = app.HandleHotkeyAsync(new nint(-1), above, popup, newer);
+            capture.Result.SetResult("obsolete selection");
+            await late;
+            Check(!popup.IsVisible && !pending.IsCompleted);
+            newer.Result.SetResult(null); // The snapshotted target differs from the real foreground.
+            await pending;
+            Check(!popup.IsVisible && app.Windows.OfType<PopupWindow>().All(w => !w.IsVisible));
+            Equal(windowCount, app.Windows.Count);
+            Equal(1, capture.Calls);
+            Equal(1, newer.Calls);
+        }
+        finally { popup.Close(); }
+    }
+
     private static async Task CheckBufferedStreamAndReducedMotion(AppConfig config, App app)
     {
         const int chunks = 512;
@@ -36,6 +122,19 @@ internal static partial class Program
         try
         {
             await popup.ShowCardAsync();
+            await Until(() => popup.CardShell.CachedProfiles == 6);
+            foreach (string value in new[] { "文字😀\r\n", " \t\u2003", "", "fragment" })
+            {
+                popup.PreviewBox.Text = value;
+                CheckPreviewState(popup);
+                popup.PreviewBox.AppendText("\n ");
+                CheckPreviewState(popup);
+                popup.PreviewBox.SelectAll();
+                popup.PreviewBox.SelectedText = "\t";
+                CheckPreviewState(popup);
+            }
+            popup.PreviewBox.Clear();
+            CheckPreviewState(popup);
             Check(!popup.CardRoot.HasAnimatedProperties && !popup.CardSlide.HasAnimatedProperties);
             Equal(1.0, popup.CardRoot.Opacity);
             Equal(0.0, popup.CardSlide.Y);
@@ -60,7 +159,10 @@ internal static partial class Program
             Check(!popup.StatusDot.HasAnimatedProperties && popup.StatusDot.Opacity == 1);
             Check(!popup.StreamingCursor.IsVisible);
             var footerMargin = popup.ActionsRow.Margin;
-            await burst.TailRequested.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            // Queue an input-priority observer after the producer has received its first burst.
+            // The first append must reach the editor even while background work is still queued.
+            Check(burst.TailRequested.Task.Wait(TimeSpan.FromSeconds(5)));
+            await popup.Dispatcher.InvokeAsync(() => Check(popup.PreviewLength > 0), DispatcherPriority.Input);
             var latency = await input.Task.WaitAsync(TimeSpan.FromSeconds(5));
             await Until(() => popup.PreviewBox.Text == expected);
             Check(!popup.CopyButton.IsEnabled);
@@ -75,6 +177,14 @@ internal static partial class Program
             animationEnabled = true;
             popup.ApplyAnimationPreference();
             await Until(() => popup.IsMotionRunning && popup.ShimmerBar.Opacity > .5 && popup.LeadIndicator.PulseOpacity < .95);
+            await Until(() => popup.IsDecorating);
+            var decorationClock = Stopwatch.StartNew();
+            for (int i = 0; i < 5; i++)
+            {
+                double previous = popup.ShimmerSlide.X;
+                await Until(() => popup.ShimmerSlide.X != previous);
+            }
+            Check(decorationClock.Elapsed >= TimeSpan.FromMilliseconds(90));
             Equal(popup.LeadIndicator.PulseOpacity, popup.StatusIndicator.PulseOpacity);
             double shimmerOffset = popup.ShimmerSlide.X;
             await Until(() => Math.Abs(popup.ShimmerSlide.X - shimmerOffset) > 1);
@@ -120,7 +230,16 @@ internal static partial class Program
             CheckPreviewAtRest(popup);
             Check(!popup.CardSlide.HasAnimatedProperties && !popup.StatusDot.HasAnimatedProperties);
             await old.TailRequested.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            animationEnabled = true;
+            popup.ApplyAnimationPreference();
+            await Until(() => popup.IsDecorating);
             popup.Dismiss(false);
+            Check(popup.IsMotionRunning && !popup.IsDecorating);
+            popup.Dismiss(false, immediate: true);
+            double hiddenShimmer = popup.ShimmerSlide.X;
+            await Task.Delay(80);
+            Check(!popup.IsMotionRunning && popup.ShimmerSlide.X == hiddenShimmer);
+            animationEnabled = false;
             Check(!popup.IsVisible);
             CheckCleared(popup);
             var next = popup.ShowCardAsync("new seed");
@@ -142,6 +261,13 @@ internal static partial class Program
             Check(!popup.IsMotionRunning && popup.CardRoot.Opacity == 1 && popup.CardSlide.Y == 0);
         }
         finally { popup.Close(); }
+    }
+
+    private static void CheckPreviewState(PopupWindow popup)
+    {
+        string text = popup.PreviewBox.Text;
+        Equal(text.Length, popup.PreviewLength);
+        Equal(!string.IsNullOrWhiteSpace(text), popup.PreviewHasContent);
     }
 
     private static void CheckStreamingCursor(PopupWindow popup)

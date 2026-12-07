@@ -4,6 +4,7 @@ dist/
 dist-backups/
 release/
 config.json
+.portable
 .vs/
 *.user
 .env*

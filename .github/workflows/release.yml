@@ -142,8 +142,8 @@ jobs:
             }
 
             # Guard against accidental config, secrets, or PDB leakage
-            $forbidden = Get-ChildItem -Path $stageDir -Recurse -File | Where-Object {
-              $_.Name -ieq 'config.json' -or $_.Name -ilike '.env*' -or $_.Extension -ieq '.pdb'
+            $forbidden = Get-ChildItem -Path $stageDir -Recurse -File -Force | Where-Object {
+              $_.Name -iin 'config.json', '.portable' -or $_.Name -ilike '.env*' -or $_.Extension -ieq '.pdb'
             }
             if ($forbidden) {
               throw "Forbidden files found in $Edition package: $($forbidden.FullName -join ', ')"

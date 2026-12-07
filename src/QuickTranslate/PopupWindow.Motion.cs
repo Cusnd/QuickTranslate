@@ -1,7 +1,6 @@
 using System;
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -18,6 +17,7 @@ namespace QuickTranslate;
 internal partial class PopupWindow
 {
     private const double CardWidth = 384;
+    private const double EntranceOpacity = .25;
     private const double MinimumPreviewHeight = 22;
     public const double PreviewHeightLimit = 136;
     private static double PopupCanvasWidth => CardWidth + ShadowNineSlice.Gutter.Left + ShadowNineSlice.Gutter.Right;
@@ -32,21 +32,22 @@ internal partial class PopupWindow
     private EnterCueFeedback? _cueFeedback;
     private ScrollViewer? _previewScroll;
     private System.Drawing.Rectangle? _canvasBounds;
-    private TaskCompletionSource? _priming;
-    private DispatcherTimer? _primeTimeout;
     private TimeSpan _lastRendering = TimeSpan.MinValue;
     private long _lastTick;
-    private int _primeTicks;
-    private int _leadTicks;
-    private long _leadStart;
-    private Task? _leadPresent;
-    private bool _subscribed, _preparing, _placing, _opensUpward, _firstEntranceTick, _followPreviewTail = true, _sourceDimmed, _cueWanted = true;
+    private bool _subscribed, _preparing, _placing, _opensUpward, _followPreviewTail = true, _sourceDimmed, _cueWanted = true;
     private StatusTone _tone = StatusTone.Neutral, _leadTone = StatusTone.Neutral;
     private Visibility _hiddenCueLayout = Visibility.Hidden;
-    private bool _cursorDirty, _cursorInView;
+    private DispatcherOperation? _cursorLayout;
+    private bool _awaitingCursorLayout, _cursorInView;
+    private DispatcherTimer? _streamingTimer;
+    private long _lastStreamingTick;
+    private static readonly long StreamingPeriod = (Stopwatch.Frequency + 29) / 30;
+    private double _requestedOffset = double.NaN;
+    private Rect _tailInContent = Rect.Empty;
     private double _pulseTime, _shimmerTime, _cursorTime;
 
-    internal bool IsMotionRunning => _subscribed;
+    internal bool IsMotionRunning => _subscribed || _streamingTimer?.IsEnabled == true;
+    internal bool IsDecorating => _streamingTimer?.IsEnabled == true && NeedsDecoration;
 
     private double TargetRadius => PreviewHost.Visibility == Visibility.Visible
         ? ShadowNineSlice.ExpandedRadius
@@ -57,18 +58,25 @@ internal partial class PopupWindow
         CardShell.SetTheme(ThemeManager.IsLight);
         CardRim.SetTheme(ThemeManager.IsLight);
         RefreshShimmerBrush();
-        _buttons = [new PillButtonFeedback(RetryButton, RequestMotion), new PillButtonFeedback(CopyButton, RequestMotion)];
         _cueFeedback = new EnterCueFeedback(EnterCueButton, RequestMotion);
         DividerHost.SizeChanged += (_, args) => ShimmerBar.Width = args.NewSize.Width * .42;
         ActionsRow.SizeChanged += OnAvailableSizeChanged;
         ResultWrap.IsVisibleChanged += (_, _) => UpdateAvailableHeights();
-        PreviewHost.IsVisibleChanged += (_, _) => UpdateAvailableHeights();
-        PreviewBox.TextChanged += (_, _) => InvalidateStreamingCursor();
-        PreviewBox.SizeChanged += (_, _) => InvalidateStreamingCursor();
-        PreviewBox.LayoutUpdated += OnCursorLayoutUpdated;
+        PreviewHost.IsVisibleChanged += (_, args) =>
+        {
+            if ((bool)args.NewValue && _buttons.Length == 0)
+            {
+                _buttons = [new PillButtonFeedback(RetryButton, RequestMotion), new PillButtonFeedback(CopyButton, RequestMotion)];
+                foreach (var button in _buttons) button.RefreshTheme();
+            }
+            UpdateAvailableHeights();
+        };
+        PreviewBox.TextChanged += OnPreviewChanged;
+        PreviewBox.SizeChanged += (_, _) => InvalidateCursorGeometry();
         PreviewBox.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler(PreviewScrolled));
         DpiChanged += (_, _) =>
         {
+            InvalidateCursorGeometry();
             if (_placing || _preparing || !IsVisible || _anchor == null) return;
             int session = _session;
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
@@ -83,7 +91,7 @@ internal partial class PopupWindow
 
     private void DetachMotion()
     {
-        PreviewBox.LayoutUpdated -= OnCursorLayoutUpdated;
+        CancelCursorLayout();
         foreach (var button in _buttons) button.Detach();
         _cueFeedback?.Detach();
     }
@@ -130,7 +138,11 @@ internal partial class PopupWindow
         return source + divider + result + actions;
     }
 
-    private void OnAvailableSizeChanged(object sender, SizeChangedEventArgs e) => UpdateAvailableHeights();
+    private void OnAvailableSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        UpdateAvailableHeights();
+        if (sender == CardStage && IsVisible && !_preparing && !_placing) DrawCardFrame();
+    }
 
     private void UpdateAvailableHeights()
     {
@@ -207,7 +219,6 @@ internal partial class PopupWindow
 
     private void BeginSessionMotion(bool reverseExit)
     {
-        _leadStart = 0;
         _preparing = true;
         _tone = StatusTone.Neutral;
         _pulseTime = 0;
@@ -229,58 +240,25 @@ internal partial class PopupWindow
         StopClock();
     }
 
-    private Task PrimeTransparentFrame()
-    {
-        _primeTicks = 0;
-        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        _priming = gate;
-        _primeTimeout ??= new DispatcherTimer(DispatcherPriority.Normal, Dispatcher)
-            { Interval = TimeSpan.FromMilliseconds(120) };
-        _primeTimeout.Tick -= PrimeTimedOut;
-        _primeTimeout.Tick += PrimeTimedOut;
-        _primeTimeout.Start();
-        StartClock();
-        return gate.Task;
-    }
-
-    private void PrimeTimedOut(object? sender, EventArgs e) => CancelPriming();
-
-    private void CancelPriming()
-    {
-        _primeTimeout?.Stop();
-        var gate = _priming;
-        _priming = null;
-        gate?.TrySetResult();
-    }
-
-    private void StartEntrance()
+    private void PrepareEntrance(bool reverseExit)
     {
         _preparing = false;
         _slide.Stiffness = 480;
         _slide.Damping = 43.8;
-        if (CardRoot.Opacity == 0) _slide.Snap(_opensUpward ? 10 : -10);
+        if (!_animationsEnabled()) { SnapMotion(); return; }
+        if (!reverseExit)
+        {
+            _slide.Snap(_opensUpward ? 10 : -10);
+            CardRoot.Opacity = EntranceOpacity;
+        }
         _slide.Target = 0;
         CardSlide.Y = _slide.Value;
-        if (CardRoot.Opacity == 0 && _animationsEnabled())
-        {
-            // Expose a near-transparent first sample before starting elapsed-time motion.
-            // Rendering precedes WPF's scene commit. Fence once off the input dispatcher.
-            _opacity.Snap(.025);
-            CardRoot.Opacity = .025;
-            _leadStart = Stopwatch.GetTimestamp();
-            _leadTicks = 0;
-            _leadPresent = null;
-        }
-        else _opacity.Start(CardRoot.Opacity, 1, .115);
-        _firstEntranceTick = true;
-        RequestMotion();
+        _opacity.Start(CardRoot.Opacity, 1, .115);
     }
 
     private void StartExit()
     {
-        _leadStart = 0;
         _preparing = false;
-        _firstEntranceTick = false;
         _slide.Stiffness = 720;
         _slide.Damping = 53.7;
         _slide.Target = _opensUpward ? 7 : -7;
@@ -430,26 +408,38 @@ internal partial class PopupWindow
     {
         if (e.OriginalSource is not ScrollViewer scroller || scroller.TemplatedParent != PreviewBox
             && scroller != PreviewBox.Template?.FindName("PART_ContentHost", PreviewBox)) return;
+        if (_previewScroll != scroller || e.ViewportWidthChange != 0 || e.ExtentWidthChange != 0 ||
+            e.ExtentHeightChange != 0) _tailInContent = Rect.Empty;
         _previewScroll = scroller;
-        InvalidateStreamingCursor();
+        _requestedOffset = double.NaN;
+        if (CanShowStreamingCursor && !_tailInContent.IsEmpty)
+            PlaceStreamingCursor();
+        else InvalidateStreamingCursor();
         if (e.ExtentHeightChange == 0 && e.ViewportHeightChange == 0)
         {
             if (e.VerticalChange < 0) _followPreviewTail = false;
             if (e.VerticalChange != 0 && scroller.ScrollableHeight - e.VerticalOffset <= 1) _followPreviewTail = true;
         }
-        if (NeedsScroll) RequestMotion();
+        if (NeedsScroll && !_subscribed && !_preparing && !_hiding && IsVisible)
+        {
+            if (_animationsEnabled()) StartStreamingTimer();
+            else ScrollTail(0, true);
+        }
     }
 
     // The text view can round its final offset just below ScrollableHeight at fractional DPI.
     private bool NeedsScroll => _followPreviewTail && PreviewHost.Visibility == Visibility.Visible &&
-        _previewScroll != null && _previewScroll.ScrollableHeight - _previewScroll.VerticalOffset > .5;
+        _previewScroll != null && _previewScroll.ScrollableHeight - _previewScroll.VerticalOffset > 1 &&
+        _requestedOffset != _previewScroll.ScrollableHeight;
 
     private void ScrollTail(double dt, bool snap)
     {
         if (!NeedsScroll) return;
         var scroll = _previewScroll!;
         double from = scroll.VerticalOffset, end = scroll.ScrollableHeight;
-        double next = snap || end - from < 1 ? end : Math.Min(end, Math.Max(from + .5, SpringMotion.Damp(from, end, 22, dt)));
+        double next = snap || end - from <= 2 ? end : Math.Max(from + 1, SpringMotion.Damp(from, end, 22, dt));
+        if (next == _requestedOffset) return;
+        _requestedOffset = next;
         scroll.ScrollToVerticalOffset(next);
     }
 
@@ -500,27 +490,66 @@ internal partial class PopupWindow
     }
 
     private bool CanShowStreamingCursor => _translation != null && !_closingAnim && IsVisible &&
-        PreviewBox.Visibility == Visibility.Visible && PreviewBox.Text.Length > 0;
+        PreviewBox.Visibility == Visibility.Visible && PreviewLength > 0;
 
     private void HideStreamingCursor()
     {
-        _cursorDirty = _cursorInView = false;
+        CancelCursorLayout();
+        _cursorInView = false;
         SetCursorBrush(animate: false);
         if (StreamingCursor.Visibility != Visibility.Collapsed) StreamingCursor.Visibility = Visibility.Collapsed;
     }
 
     private void InvalidateStreamingCursor()
     {
-        if (CanShowStreamingCursor) _cursorDirty = true;
-        else HideStreamingCursor();
+        if (!CanShowStreamingCursor) { HideStreamingCursor(); return; }
+        if (!_awaitingCursorLayout)
+        {
+            _awaitingCursorLayout = true;
+            PreviewBox.LayoutUpdated += OnCursorLayoutUpdated;
+            _cursorLayout = Dispatcher.InvokeAsync(PositionStreamingCursor, DispatcherPriority.Loaded);
+        }
+    }
+
+    private void InvalidateCursorGeometry()
+    {
+        _tailInContent = Rect.Empty;
+        InvalidateStreamingCursor();
+    }
+
+    private void CancelCursorLayout()
+    {
+        _cursorLayout?.Abort();
+        _cursorLayout = null;
+        if (_awaitingCursorLayout) PreviewBox.LayoutUpdated -= OnCursorLayoutUpdated;
+        _awaitingCursorLayout = false;
     }
 
     private void OnCursorLayoutUpdated(object? sender, EventArgs e)
     {
-        if (!_cursorDirty || !PreviewBox.IsArrangeValid || !PreviewBox.IsMeasureValid) return;
+        if (!PreviewBox.IsArrangeValid || !PreviewBox.IsMeasureValid) return;
+        PositionStreamingCursor();
+    }
+
+    private void PositionStreamingCursor()
+    {
         if (!CanShowStreamingCursor) { HideStreamingCursor(); return; }
-        _cursorDirty = false;
-        Rect tail = PreviewBox.GetRectFromCharacterIndex(PreviewBox.Text.Length, trailingEdge: true);
+        if (!PreviewBox.IsArrangeValid || !PreviewBox.IsMeasureValid)
+            return;
+        CancelCursorLayout();
+        // Scrolling translates the line box without changing its position in the text.
+        if (_tailInContent.IsEmpty)
+        {
+            _tailInContent = PreviewBox.GetRectFromCharacterIndex(PreviewLength, trailingEdge: true);
+            if (!_tailInContent.IsEmpty) _tailInContent.Offset(PreviewBox.HorizontalOffset, PreviewBox.VerticalOffset);
+        }
+        PlaceStreamingCursor();
+    }
+
+    private void PlaceStreamingCursor()
+    {
+        Rect tail = _tailInContent;
+        if (!tail.IsEmpty) tail.Offset(-PreviewBox.HorizontalOffset, -PreviewBox.VerticalOffset);
         _cursorInView = !tail.IsEmpty && tail.Bottom > 0 && tail.Top < PreviewBox.ActualHeight;
         if (!_cursorInView) { HideStreamingCursor(); return; }
         // WPF can report trailing spaces past the wrapping boundary. Keep the cursor out of the scrollbar gutter.
@@ -573,6 +602,7 @@ internal partial class PopupWindow
     private void StartClock()
     {
         if (_subscribed) return;
+        _streamingTimer?.Stop();
         _subscribed = true;
         _lastTick = Stopwatch.GetTimestamp();
         _lastRendering = TimeSpan.MinValue;
@@ -581,6 +611,7 @@ internal partial class PopupWindow
 
     private void StopClock()
     {
+        _streamingTimer?.Stop();
         if (!_subscribed) return;
         CompositionTarget.Rendering -= RenderMotion;
         _subscribed = false;
@@ -598,30 +629,15 @@ internal partial class PopupWindow
         var rendering = ((RenderingEventArgs)e).RenderingTime;
         if (rendering == _lastRendering) return;
         _lastRendering = rendering;
-        if (_priming != null)
-        {
-            if (++_primeTicks >= 2) CancelPriming();
-            return;
-        }
         if (_preparing) return;
         if (!_animationsEnabled()) { SnapMotion(); return; }
 
         long now = Stopwatch.GetTimestamp();
-        if (_leadStart != 0)
-        {
-            if (++_leadTicks == 2) _leadPresent = Task.Run(DesktopInterop.DwmFlush);
-            if ((_leadTicks < 4 || _leadPresent?.IsCompleted != true) &&
-                Stopwatch.GetElapsedTime(_leadStart, now).TotalMilliseconds < 100) return;
-            _leadStart = 0;
-            _leadPresent = null;
-            _opacity.Start(CardRoot.Opacity, 1, .114);
-            _firstEntranceTick = true;
-        }
-        double dt = _firstEntranceTick ? 0 : Math.Clamp((now - _lastTick) / (double)Stopwatch.Frequency, 0, .05);
-        _firstEntranceTick = false;
+        double dt = Math.Clamp((now - _lastTick) / (double)Stopwatch.Frequency, 0, .05);
         _lastTick = now;
         _slide.Step(dt);
         _previewSlide.Step(dt);
+        double previousHeight = _height.Value, previousRadius = _radius.Value;
         _height.Step(dt, monotonic: true);
         _radius.Step(dt, monotonic: true);
         if (CardSlide.Y != _slide.Value) CardSlide.Y = _slide.Value;
@@ -631,49 +647,84 @@ internal partial class PopupWindow
         if (PreviewPanel.Opacity != previewOpacity) PreviewPanel.Opacity = previewOpacity;
         if (!_cueOpacity.Done || (EnterCueButton.Visibility == Visibility.Visible && !_cueWanted))
             ApplyEnterCueVisual(_cueOpacity.Step(dt));
-        DrawCardFrame();
+        if (_height.Value != previousHeight || _radius.Value != previousRadius) DrawCardFrame();
         if (_closingAnim && CardRoot.Opacity <= .005) { HideCardImmediate(); return; }
 
         bool colorsMoving = _dotColor.Step(dt) | _dotHalo.Step(dt) | _leadColor.Step(dt) | _leadHalo.Step(dt) | _sourceInk.Step(dt);
         if (_cueFeedback != null) colorsMoving |= _cueFeedback.Step(dt);
         foreach (var button in _buttons) colorsMoving |= button.Step(dt);
 
-        bool pulse = (_tone == StatusTone.Working || _leadTone == StatusTone.Working) &&
-            PreviewHost.Visibility == Visibility.Visible && !_closingAnim;
-        if (pulse)
-        {
-            _pulseTime = (_pulseTime + dt) % 1.3;
-            double breath = Math.Round((.66 + .34 * Math.Cos(2 * Math.PI * _pulseTime / 1.3)) * 255) / 255;
-            if (_tone == StatusTone.Working) StatusIndicator.PulseOpacity = breath;
-            if (_leadTone == StatusTone.Working) LeadIndicator.PulseOpacity = breath;
-
-            _shimmerTime = (_shimmerTime + dt) % 1.25;
-            double t = _shimmerTime / 1.25;
-            double eased = t < .5 ? 2 * t * t : 1 - Math.Pow(-2 * t + 2, 2) * .5;
-            double span = Math.Max(1, DividerHost.ActualWidth);
-            double barW = ShimmerBar.Width;
-            ShimmerSlide.X = -barW + eased * (span + barW);
-
-            if (_cursorDirty) OnCursorLayoutUpdated(this, EventArgs.Empty);
-            if (_cursorInView)
-            {
-                _cursorTime = (_cursorTime + dt) % .9;
-                SetBrushOpacity(_cursorAccent, .525 + .375 * Math.Cos(2 * Math.PI * _cursorTime / .9));
-            }
-        }
+        UpdateStreamingVisuals(now);
         double shimmerAlpha = _shimmerOpacity.Step(dt);
         if (ShimmerBar.Opacity != shimmerAlpha) ShimmerBar.Opacity = shimmerAlpha;
 
-        ScrollTail(dt, false);
-        if (!pulse && !colorsMoving && !NeedsScroll && _opacity.Done && _previewOpacity.Done &&
+        if (!colorsMoving && _opacity.Done && _previewOpacity.Done &&
             _cueOpacity.Done && _shimmerOpacity.Done &&
-            _slide.IsSettled() && _previewSlide.IsSettled() && _height.IsSettled() && _radius.IsSettled()) StopClock();
+            _slide.IsSettled() && _previewSlide.IsSettled() && _height.IsSettled() && _radius.IsSettled())
+        {
+            StopClock();
+            if (NeedsDecoration || NeedsScroll) StartStreamingTimer();
+        }
+    }
+
+    private bool NeedsDecoration => (_tone == StatusTone.Working || _leadTone == StatusTone.Working) &&
+        PreviewHost.Visibility == Visibility.Visible && !_closingAnim;
+
+    private void StartStreamingTimer()
+    {
+        if (_streamingTimer == null)
+        {
+            _streamingTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher);
+            _streamingTimer.Tick += OnStreamingTick;
+        }
+        if (_streamingTimer.IsEnabled) return;
+        SetStreamingInterval();
+        _streamingTimer.Start();
+    }
+
+    private void SetStreamingInterval()
+    {
+        // DispatcherTimer truncates to integral milliseconds. Round up to avoid spinning early.
+        var remaining = Stopwatch.GetElapsedTime(Stopwatch.GetTimestamp(), _lastStreamingTick + StreamingPeriod);
+        _streamingTimer!.Interval = TimeSpan.FromMilliseconds(Math.Max(1, Math.Ceiling(remaining.TotalMilliseconds)));
+    }
+
+    private void OnStreamingTick(object? sender, EventArgs e)
+    {
+        UpdateStreamingVisuals(Stopwatch.GetTimestamp());
+        if (NeedsDecoration || NeedsScroll) SetStreamingInterval();
+        else _streamingTimer!.Stop();
+    }
+
+    private void UpdateStreamingVisuals(long now)
+    {
+        // Both clock sources share the last write time, including the frame on which they switch.
+        if (now - _lastStreamingTick < StreamingPeriod) return;
+        double dt = Math.Min(Stopwatch.GetElapsedTime(_lastStreamingTick, now).TotalSeconds, .05);
+        _lastStreamingTick = now;
+        ScrollTail(dt, false);
+        if (!NeedsDecoration) return;
+        _pulseTime = (_pulseTime + dt) % 1.3;
+        double breath = Math.Round((.66 + .34 * Math.Cos(2 * Math.PI * _pulseTime / 1.3)) * 255) / 255;
+        if (_tone == StatusTone.Working) StatusIndicator.PulseOpacity = breath;
+        if (_leadTone == StatusTone.Working) LeadIndicator.PulseOpacity = breath;
+
+        _shimmerTime = (_shimmerTime + dt) % 1.25;
+        double t = _shimmerTime / 1.25;
+        double eased = t < .5 ? 2 * t * t : 1 - Math.Pow(-2 * t + 2, 2) * .5;
+        double span = Math.Max(1, DividerHost.ActualWidth);
+        double barW = ShimmerBar.Width;
+        ShimmerSlide.X = -barW + eased * (span + barW);
+
+        if (_cursorInView)
+        {
+            _cursorTime = (_cursorTime + dt) % .9;
+            SetBrushOpacity(_cursorAccent, .525 + .375 * Math.Cos(2 * Math.PI * _cursorTime / .9));
+        }
     }
 
     private void SnapMotion()
     {
-        _leadStart = 0;
-        CancelPriming();
         StopClock();
         if (_closingAnim) { HideCardImmediate(); return; }
         _slide.Snap(0);
@@ -703,9 +754,7 @@ internal partial class PopupWindow
 
     private void ResetMotion()
     {
-        _leadStart = 0;
-        _preparing = _firstEntranceTick = false;
-        CancelPriming();
+        _preparing = false;
         StopClock();
         _tone = StatusTone.Neutral;
         _leadTone = StatusTone.Neutral;

@@ -19,6 +19,7 @@ internal partial class SettingsWindow : Window
     private readonly IHotkeyAvailability _global;
     private readonly Func<AppConfig, bool?, string?> _save;
     private readonly Action<string>? _previewTheme;
+    private readonly string? _configDirectory;
     private readonly string _initialTheme;
     private bool _initializing = true;
     private bool _saved;
@@ -30,12 +31,13 @@ internal partial class SettingsWindow : Window
     private bool _recording;
 
     public SettingsWindow(AppConfig config, IHotkeyAvailability global, bool? startup,
-        Func<AppConfig, bool?, string?> save, Action<string>? previewTheme = null)
+        Func<AppConfig, bool?, string?> save, Action<string>? previewTheme = null, string? configDirectory = null)
     {
         InitializeComponent();
         _global = global;
         _save = save;
         _previewTheme = previewTheme;
+        _configDirectory = configDirectory;
         ThemeField.SelectedValue = config.Theme;
         if (ThemeField.SelectedIndex < 0) ThemeField.SelectedValue = AppConfig.DefaultTheme;
         _initialTheme = (string)ThemeField.SelectedValue;
@@ -149,12 +151,12 @@ internal partial class SettingsWindow : Window
         }
         using var read = new CancellationTokenSource();
         _badgeRead = read;
-        string path = PathField.Text;
+        string path = PathField.Text.Trim();
         KeyStatus.Text = "检测中…";
         try
         {
             await Task.Delay(200, read.Token);
-            bool found = await Task.Run(() => EnvFileReader.ReadKey(path) != null, read.Token).WaitAsync(read.Token);
+            bool found = await Task.Run(() => EnvFileReader.ReadKey(path, _configDirectory) != null, read.Token).WaitAsync(read.Token);
             if (_badgeRead == read && !read.IsCancellationRequested)
                 KeyStatus.Text = found ? "已检测到 DEEPSEEK_API_KEY" : "未找到 DEEPSEEK_API_KEY";
         }

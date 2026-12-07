@@ -39,6 +39,8 @@ internal partial class PopupWindow : Window
     private CapturedSelection? _capturedSelection;
     private int _session;
     private bool _opening;
+    private Task? _editorInputReady;
+    private bool _hasEmptyRegion;
     private bool _hiding;
     private bool _closingAnim;
     private bool _pendingConfirm;
@@ -57,6 +59,7 @@ internal partial class PopupWindow : Window
         _notify = notify;
         _clipboard = clipboard;
         _idle = idle;
+        ActivateForInput = FocusEditor;
         _animationsEnabled = animationsEnabled ?? (() => SystemParameters.ClientAreaAnimation);
         _dotColor = new BrushFade(StatusBrush(_tone), .18, brush => StatusDot.Fill = brush);
         _dotHalo = new BrushFade(StatusHaloBrush(_tone), .18, brush => StatusHalo.Fill = brush);
@@ -67,15 +70,20 @@ internal partial class PopupWindow : Window
         SystemParameters.StaticPropertyChanged += OnAnimationPreferenceChanged;
     }
 
+    private string? _appendingPreview;
+    internal int PreviewLength { get; private set; }
+    internal bool PreviewHasContent { get; private set; }
+
     private bool HasReadyTranslation =>
         PreviewHost.Visibility == Visibility.Visible &&
         _translation == null &&
         _translatedSource != null &&
-        !string.IsNullOrWhiteSpace(PreviewBox.Text);
+        PreviewHasContent;
 
     private bool SourceMatchesTranslation => string.Equals(SourceBox.Text, _translatedSource, StringComparison.Ordinal);
 
     internal bool IsOpen => IsVisible && !_closingAnim;
+    internal bool IsExiting => IsVisible && _closingAnim;
     internal void CancelPendingCopy() => _copy?.Cancel();
 
     public void Toggle(nint foreground)
@@ -84,51 +92,47 @@ internal partial class PopupWindow : Window
         Open(foreground, DesktopInterop.Cursor());
     }
 
-    public void Open(nint foreground, System.Drawing.Point anchor, string? initialText = null)
+    public void Open(nint foreground, System.Drawing.Point anchor, string? initialText = null, nint? expectedForeground = null)
     {
-        _previousTarget = DesktopInterop.IsExternal(foreground) ? foreground : 0;
-        _ = ShowCardAsync(initialText, anchor, activate: true);
+        if (!IsExiting || foreground != _handle)
+            _previousTarget = DesktopInterop.IsExternal(foreground) ? foreground : 0;
+        _ = ShowCardAsync(initialText, anchor, activate: true, expectedForeground: expectedForeground);
     }
 
-    private bool ActivateForInput()
+    internal Func<nint, bool, bool> SetCloaked { private get; init; } = DesktopInterop.SetCloaked;
+    internal Func<bool> ActivateForInput { private get; init; }
+    internal Func<nint> ReadForeground { private get; init; } = DesktopInterop.GetForegroundWindow;
+
+    private bool FocusEditor()
     {
         Activate();
         DesktopInterop.Activate(_handle);
-        SourceBox.Focus();
-        if (DesktopInterop.GetForegroundWindow() != _handle)
-        {
-            Dismiss(false);
-            return false;
-        }
-        int session = _session;
-        Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
-        {
-            if (session != _session || !IsVisible) return;
-            _opening = false;
-            nint active = DesktopInterop.GetForegroundWindow();
-            if (active != 0 && active != _handle) { Dismiss(false); return; }
-            SourceBox.Focus();
-        }));
-        return true;
+        return DesktopInterop.GetForegroundWindow() == _handle && SourceBox.Focus();
     }
 
-    internal async Task ShowCardAsync(string? initialText = null, System.Drawing.Point? anchor = null, bool activate = false)
+    internal async Task ShowCardAsync(string? initialText = null, System.Drawing.Point? anchor = null,
+        bool activate = false, nint? expectedForeground = null)
     {
         _idle?.Interrupt();
         int session = ++_session;
-        nint foreground = activate ? DesktopInterop.GetForegroundWindow() : 0;
+        nint foreground = expectedForeground ?? (activate ? ReadForeground() : 0);
         bool reverseExit = _closingAnim && IsVisible && _anchor == anchor;
-        _opening = activate;
+        _opening = true;
         _closingAnim = false;
         _pendingConfirm = false;
         _translation?.Cancel();
         _translation = null;
         _copy?.Cancel();
-        CancelPriming();
         _handle = new WindowInteropHelper(this).EnsureHandle();
-        if (!reverseExit) DesktopInterop.SetCloaked(_handle, true);
+        bool cloaked = !reverseExit && SetCloaked(_handle, true);
         try
         {
+            if (!reverseExit && !cloaked && !_hasEmptyRegion)
+            {
+                _hasEmptyRegion = DesktopInterop.SetEmptyRegion(_handle);
+                if (!_hasEmptyRegion) { HideCardImmediate(); return; }
+            }
+            if (!reverseExit && IsVisible) HideSurface();
             BeginSessionMotion(reverseExit);
             ClearSessionText();
             _capturedSelection = CapturedSelection.FromRaw(initialText);
@@ -141,37 +145,44 @@ internal partial class PopupWindow : Window
             }
             _anchor = anchor;
             ConfigureCanvas(anchor);
-            if (!reverseExit && _animationsEnabled())
-            {
-                _slide.Snap(_opensUpward ? 10 : -10);
-                CardSlide.Y = _slide.Value;
-            }
             Show();
-            if (_canvasBounds is { } initialBounds) DesktopInterop.PlaceBounds(_handle, initialBounds);
-            UpdateOpeningLayout(reverseExit);
-
-            if (!reverseExit && _animationsEnabled()) await PrimeTransparentFrame();
             if (session != _session || !IsVisible) return;
-            if (_canvasBounds is { } bounds && DesktopInterop.BoundsOf(_handle) != bounds)
-            {
+            if (_canvasBounds is { } bounds)
                 DesktopInterop.PlaceBounds(_handle, bounds);
-                UpdateOpeningLayout(reverseExit);
+            UpdateOpeningLayout(reverseExit);
+            PrepareEntrance(reverseExit);
+            // WPF queues the editor's TSF TextStore at Background after its first layout.
+            // Focusing before attachment lets an active composition switch stores mid-keystroke.
+            _editorInputReady ??= Dispatcher.InvokeAsync(static () => { }, DispatcherPriority.Background).Task;
+            if (activate && !_editorInputReady.IsCompletedSuccessfully)
+            {
+                await _editorInputReady;
+                if (session != _session || !IsVisible) return;
             }
-            DesktopInterop.SetCloaked(_handle, false);
-            nint active = DesktopInterop.GetForegroundWindow();
+            nint active = activate ? ReadForeground() : 0;
             if (activate && active != foreground && active != _handle)
             {
                 HideCardImmediate();
                 return;
             }
-            if (activate && !ActivateForInput()) return;
-            StartEntrance();
-            if (_capturedSelection != null) await Translate();
+            if (!RestoreWindowRegion()) { HideCardImmediate(); return; }
+            if (cloaked)
+            {
+                if (!SetCloaked(_handle, false)) { HideCardImmediate(); return; }
+                cloaked = false;
+            }
+            if (activate && !ActivateForInput()) { HideCardImmediate(); return; }
+            if (_animationsEnabled()) StartClock();
         }
         finally
         {
-            if (session == _session) DesktopInterop.SetCloaked(_handle, false);
+            if (session == _session)
+            {
+                _opening = false;
+                if (cloaked) SetCloaked(_handle, false);
+            }
         }
+        if (session == _session && _capturedSelection != null) await Translate();
     }
 
     private void UpdateOpeningLayout(bool reverseExit)
@@ -215,7 +226,7 @@ internal partial class PopupWindow : Window
     {
         _pendingConfirm = false;
         _copy?.Cancel();
-        if (immediate || _priming != null || !IsVisible || !_animationsEnabled())
+        if (immediate || _opening || !IsVisible || !_animationsEnabled())
         {
             HideCardImmediate();
             if (restore && DesktopInterop.IsExternal(_previousTarget))
@@ -234,7 +245,6 @@ internal partial class PopupWindow : Window
         _pendingConfirm = false;
         ResetMotion();
         DetachMotion();
-        DesktopInterop.SetCloaked(_handle, false);
         _translation?.Cancel();
         _translation = null;
         _copy?.Cancel();
@@ -296,16 +306,32 @@ internal partial class PopupWindow : Window
         _hiding = true;
         try
         {
-            if (IsVisible) Hide();
+            if (IsVisible) HideSurface();
             ResetMotion();
             ClearSessionText();
         }
         finally
         {
-            DesktopInterop.SetCloaked(_handle, false);
+            RestoreWindowRegion();
+            SetCloaked(_handle, false);
             _hiding = false;
         }
         if (wasVisible) _idle?.WindowUseEnded();
+    }
+
+    private void HideSurface()
+    {
+        Hide();
+        // A layered HWND can retain its last bitmap across SW_HIDE, even after the WPF tree is cleared.
+        DesktopInterop.ClearLayeredSurface(_handle);
+    }
+
+    private bool RestoreWindowRegion()
+    {
+        if (!_hasEmptyRegion) return true;
+        if (!DesktopInterop.ClearRegion(_handle)) return false;
+        _hasEmptyRegion = false;
+        return true;
     }
 
     private void PlayExitAndHide(bool restore)
@@ -452,10 +478,14 @@ internal partial class PopupWindow : Window
 
     private async Task StreamPreviewAsync(AppConfig config, string source, CancellationTokenSource request)
     {
+        int session = _session;
         var pending = new StringBuilder();
+        var timer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromMilliseconds(18) };
+        DispatcherOperation? first = null;
         void Flush(object? sender, EventArgs e)
         {
-            if (_translation != request || request.IsCancellationRequested) return;
+            timer.Stop();
+            if (session != _session || _translation != request || request.IsCancellationRequested) return;
             string batch;
             lock (pending)
             {
@@ -464,24 +494,54 @@ internal partial class PopupWindow : Window
                 pending.Clear();
             }
             if (PreviewBox.Visibility != Visibility.Visible) SetPreviewTextVisible(true);
-            PreviewBox.AppendText(batch);
-            if (_followPreviewTail) RequestMotion();
+            _appendingPreview = batch;
+            try { PreviewBox.AppendText(batch); }
+            finally { _appendingPreview = null; }
         }
 
-        var timer = new DispatcherTimer(TimeSpan.FromMilliseconds(22), DispatcherPriority.Background, Flush, Dispatcher);
+        timer.Tick += Flush;
         try
         {
             await Task.Run(async () =>
             {
                 await foreach (string chunk in _client.TranslateAsync(config, source, request.Token).ConfigureAwait(false))
-                    lock (pending) pending.Append(chunk);
+                {
+                    if (chunk.Length == 0) continue;
+                    lock (pending)
+                    {
+                        bool schedule = pending.Length == 0;
+                        pending.Append(chunk);
+                        if (!schedule) continue;
+                        if (first == null)
+                            first = Dispatcher.InvokeAsync(() => Flush(null, EventArgs.Empty), DispatcherPriority.Render);
+                        else timer.Start();
+                    }
+                }
             }, request.Token);
         }
         finally
         {
-            timer.Stop();
+            first?.Abort();
+            timer.Tick -= Flush;
             Flush(null, EventArgs.Empty);
         }
+    }
+
+    private void OnPreviewChanged(object sender, TextChangedEventArgs e)
+    {
+        string? appended = _appendingPreview;
+        _appendingPreview = null;
+        bool removed = false;
+        foreach (var change in e.Changes)
+        {
+            PreviewLength += change.AddedLength - change.RemovedLength;
+            removed |= change.RemovedLength != 0;
+        }
+        if (PreviewLength == 0) PreviewHasContent = false;
+        else if (appended != null) PreviewHasContent = PreviewHasContent || !string.IsNullOrWhiteSpace(appended);
+        // A replacement made directly on the editor can remove its last non-whitespace character.
+        else if (removed || !PreviewHasContent) PreviewHasContent = !string.IsNullOrWhiteSpace(PreviewBox.Text);
+        InvalidateCursorGeometry();
     }
 
     private void SetWorkingStatus() => SetStatus("翻译中…", null, StatusTone.Working);

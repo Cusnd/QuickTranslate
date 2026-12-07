@@ -3,6 +3,8 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
+    <StartupObject>QuickTranslate.Program</StartupObject>
+    <EnableDefaultApplicationDefinition>false</EnableDefaultApplicationDefinition>
     <Nullable>enable</Nullable>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
@@ -17,18 +19,38 @@
     <RepositoryUrl>https://github.com/Cusnd/QuickTranslate</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(QuickTranslateLocalBuild)' == 'true'">
+    <_LocalPublishStage>$(MSBuildProjectDirectory)\obj\local-publish\$([System.Guid]::NewGuid())\</_LocalPublishStage>
+    <PublishDir>$(_LocalPublishStage)</PublishDir>
+    <_LocalDist>$(MSBuildProjectDirectory)\..\..\dist\</_LocalDist>
+  </PropertyGroup>
   <ItemGroup>
+    <ApplicationDefinition Remove="App.xaml" />
+    <Page Remove="App.xaml" />
+    <Page Include="App.xaml" />
     <EmbeddedResource Include="Windows\TrayIcon.ico" LogicalName="QuickTranslate.TrayIcon.ico" />
   </ItemGroup>
-  <Target Name="PreserveLocalDistFiles" AfterTargets="ComputeFilesToPublish" Condition="'$(QuickTranslatePortableRelease)' == 'true'">
+  <Target Name="ExcludeLocalConfig" AfterTargets="ComputeResolvedFilesToPublishList">
+    <PropertyGroup>
+      <_LocalConfigPattern>(?i)(^|[\\/])(config\.json|\.portable|\.env[^\\/]*)$</_LocalConfigPattern>
+    </PropertyGroup>
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+        Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(Identity)', '$(_LocalConfigPattern)')) Or
+                   $([System.Text.RegularExpressions.Regex]::IsMatch('%(RelativePath)', '$(_LocalConfigPattern)'))"/>
+    </ItemGroup>
+  </Target>
+  <Target Name="UpdateLocalDist" AfterTargets="Publish" Condition="'$(QuickTranslateLocalBuild)' == 'true'">
     <PropertyGroup>
       <_BackupDir>$(MSBuildProjectDirectory)\..\..\dist-backups\$([System.DateTime]::Now.ToString('yyyyMMdd-HHmmss-fffffff'))\</_BackupDir>
     </PropertyGroup>
     <ItemGroup>
-      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(Filename)%(Extension)' == 'config.json' Or $([System.String]::Copy('%(Filename)%(Extension)').StartsWith('.env', System.StringComparison.OrdinalIgnoreCase))"/>
-      <_LocalDistFile Include="$(PublishDir)**\*" Exclude="@(ResolvedFileToPublish->'$(PublishDir)%(RelativePath)')"/>
+      <_Shipped Include="$(_LocalPublishStage)**\*"/>
+      <_LocalFile Include="$(_LocalDist)**\*" Exclude="@(_Shipped->'$(_LocalDist)%(RecursiveDir)%(Filename)%(Extension)')"/>
     </ItemGroup>
-    <Move SourceFiles="@(_LocalDistFile)" DestinationFiles="@(_LocalDistFile->'$(_BackupDir)%(RecursiveDir)%(Filename)%(Extension)')"/>
-    <Message Condition="'@(_LocalDistFile)' != ''" Importance="high" Text="Preserved local dist files in $(_BackupDir)"/>
+    <Copy SourceFiles="@(_LocalFile)" DestinationFiles="@(_LocalFile->'$(_BackupDir)%(RecursiveDir)%(Filename)%(Extension)')"/>
+    <Copy SourceFiles="@(_Shipped)" DestinationFiles="@(_Shipped->'$(_LocalDist)%(RecursiveDir)%(Filename)%(Extension)')"/>
+    <RemoveDir Directories="$(_LocalPublishStage)"/>
+    <Message Importance="high" Text="Updated $(_LocalDist)"/>
   </Target>
 </Project>

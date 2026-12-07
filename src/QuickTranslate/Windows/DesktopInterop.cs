@@ -1,10 +1,10 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Automation;
@@ -77,7 +77,8 @@ internal sealed class DesktopInterop : IClipboardTransfer, ISelectionCapture
     [DllImport("user32.dll")] internal static extern bool IsWindow(nint hwnd);
     [DllImport("user32.dll")] private static extern bool IsChild(nint parent, nint child);
     [DllImport("user32.dll")] private static extern bool IsIconic(nint hwnd);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(nint hwnd, StringBuilder buffer, int maxCount);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int GetClassNameW(nint hwnd, ref char buffer, int maxCount);
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(nint hwnd);
     [DllImport("user32.dll")] private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool attach);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint hwnd, out uint processId);
@@ -111,9 +112,9 @@ internal sealed class DesktopInterop : IClipboardTransfer, ISelectionCapture
 
     private static string? GetWindowClassName(nint hwnd)
     {
-        var cls = new StringBuilder(128);
-        int len = GetClassName(hwnd, cls, cls.Capacity);
-        return len > 0 ? cls.ToString(0, len) : null;
+        Span<char> name = stackalloc char[128];
+        int length = GetClassNameW(hwnd, ref MemoryMarshal.GetReference(name), name.Length);
+        return length > 0 ? new string(name[..length]) : null;
     }
 
     private static string? GetProcessName(uint pid)
@@ -191,8 +192,31 @@ internal sealed class DesktopInterop : IClipboardTransfer, ISelectionCapture
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);
 
-    [DllImport("dwmapi.dll")]
-    internal static extern int DwmFlush();
+    [DllImport("user32.dll")]
+    private static extern bool UpdateLayeredWindow(nint hwnd, nint dstDc, nint dstPoint, nint size,
+        nint srcDc, nint srcPoint, uint colorKey, in uint blend, uint flags);
+
+    internal static void ClearLayeredSurface(nint hwnd)
+    {
+        // AC_SRC_OVER with constant alpha zero; preserve the current size, position and pixel buffer.
+        uint transparent = 0;
+        UpdateLayeredWindow(hwnd, 0, 0, 0, 0, 0, 0, in transparent, 2 /* ULW_ALPHA */);
+    }
+
+    [DllImport("gdi32.dll")] private static extern nint CreateRectRgn(int left, int top, int right, int bottom);
+    [DllImport("gdi32.dll")] private static extern bool DeleteObject(nint obj);
+    [DllImport("user32.dll")] private static extern int SetWindowRgn(nint hwnd, nint region, bool redraw);
+
+    internal static bool SetEmptyRegion(nint hwnd)
+    {
+        nint region = CreateRectRgn(0, 0, 0, 0);
+        if (region == 0) return false;
+        if (SetWindowRgn(hwnd, region, false) != 0) return true; // Windows now owns the region.
+        DeleteObject(region);
+        return false;
+    }
+
+    internal static bool ClearRegion(nint hwnd) => SetWindowRgn(hwnd, 0, true) != 0;
 
     public static bool SetCloaked(nint hwnd, bool cloaked)
     {
@@ -214,21 +238,49 @@ internal sealed class DesktopInterop : IClipboardTransfer, ISelectionCapture
 
     internal static string NormalizeClipboardText(string text, CapturedSelection? replacement = null)
     {
+        // ReplaceLineEndings reuses the original string when every line ending already matches.
         string normalized = text.ReplaceLineEndings("\r\n");
-        return replacement == null ? normalized : replacement.LeadingWhitespace + normalized + replacement.TrailingWhitespace;
+        if (replacement == null || (replacement.LeadingWhitespace.Length == 0 && replacement.TrailingWhitespace.Length == 0))
+            return normalized;
+        return string.Concat(replacement.LeadingWhitespace, normalized, replacement.TrailingWhitespace);
     }
 
     internal static bool ClipboardMatches(uint expectedSequence, nint expectedOwner, uint sequence, nint owner) =>
         sequence == expectedSequence && (expectedOwner == 0 || owner == expectedOwner);
 
+    private const int PollIntervalMs = 3;
+
+    private readonly struct HighResTimerScope : IDisposable
+    {
+        [DllImport("winmm.dll", ExactSpelling = true)] private static extern uint timeBeginPeriod(uint period);
+        [DllImport("winmm.dll", ExactSpelling = true)] private static extern uint timeEndPeriod(uint period);
+        private readonly bool active;
+        public HighResTimerScope() => active = timeBeginPeriod(1) == 0;
+        public void Dispose() { if (active) timeEndPeriod(1); }
+    }
+
     public async Task<uint?> CopyAsync(string text, nint ownerHwnd, CancellationToken token, CapturedSelection? replacement = null)
     {
+        token.ThrowIfCancellationRequested();
         string normalized = NormalizeClipboardText(text, replacement);
-        for (int i = 0; i < 15; i++)
+        token.ThrowIfCancellationRequested();
+        if (TrySetClipboardText(normalized, ownerHwnd, out uint? sequence)) return sequence;
+        var retry = Stopwatch.StartNew();
+        using (new HighResTimerScope())
         {
+            while (retry.ElapsedMilliseconds < 120)
+            {
+                await Task.Delay(PollIntervalMs, token);
+                token.ThrowIfCancellationRequested();
+                if (TrySetClipboardText(normalized, ownerHwnd, out sequence)) return sequence;
+            }
+        }
+        // Keep the original contention tolerance for long-lived clipboard locks.
+        while (retry.ElapsedMilliseconds < 720)
+        {
+            await Task.Delay(60, token);
             token.ThrowIfCancellationRequested();
-            if (TrySetClipboardText(normalized, ownerHwnd, out uint? sequence)) return sequence;
-            await Task.Delay(Math.Min(15 + i * 10, 60), token);
+            if (TrySetClipboardText(normalized, ownerHwnd, out sequence)) return sequence;
         }
         throw new ExternalException("Unable to write text to the Windows clipboard.");
     }
@@ -242,6 +294,8 @@ internal sealed class DesktopInterop : IClipboardTransfer, ISelectionCapture
         bool closed = false;
         try
         {
+            clipboardOpen = OpenClipboard(ownerHwnd);
+            if (!clipboardOpen) return false;
             global = GlobalAlloc(GmemMoveable, (nuint)byteLength + sizeof(char));
             if (global == 0) return false;
             nint locked = GlobalLock(global);
@@ -253,8 +307,6 @@ internal sealed class DesktopInterop : IClipboardTransfer, ISelectionCapture
             }
             finally { GlobalUnlock(global); }
 
-            clipboardOpen = OpenClipboard(ownerHwnd);
-            if (!clipboardOpen) return false;
             if (!EmptyClipboard()) return false;
             if (SetClipboardData(CfUnicodeText, global) == 0) return false;
             global = 0; // Ownership transferred to Windows clipboard.
@@ -287,16 +339,108 @@ internal sealed class DesktopInterop : IClipboardTransfer, ISelectionCapture
     {
         token.ThrowIfCancellationRequested();
         if (!CanPasteTo(target) || GetForegroundWindow() != target) return null;
-        if (GetWindowThreadProcessId(target, out uint targetPid) == 0) return null;
-        string? targetClass = GetWindowClassName(target);
+        uint targetThread = GetWindowThreadProcessId(target, out uint targetPid);
+        if (targetThread == 0) return null;
+        UiaCapture result = TryReadSelectionViaEdit(target, targetThread, targetPid);
+        token.ThrowIfCancellationRequested();
+        if (GetForegroundWindow() != target) return null;
+        if (result.Kind != UiaCaptureKind.Unavailable) return result.Raw;
 
-        UiaCapture result = await ReadUiaWithTimeoutAsync(() => TryReadSelectionViaUia(target, targetPid, targetClass), token);
+        string? targetClass = GetWindowClassName(target);
+        result = await ReadUiaWithTimeoutAsync(() => TryReadSelectionViaUia(target, targetPid, targetClass), token);
         token.ThrowIfCancellationRequested();
         if (GetForegroundWindow() != target) return null;
         if (result.Kind == UiaCaptureKind.Captured) return result.Raw;
         if (result.Kind != UiaCaptureKind.Unavailable || IsTerminalWindow(targetClass, null)) return null;
         if (!ShouldTryCopy(result.Kind, targetClass, GetProcessName(targetPid))) return null;
         return await TryReadSelectionViaCopyAsync(target, targetPid, token);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GuiThreadInfo
+    {
+        public uint Size, Flags;
+        public nint Active, Focus, Capture, MenuOwner, MoveSize, Caret;
+        public NativeRect CaretRect;
+    }
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern bool GetGUIThreadInfo(uint threadId, ref GuiThreadInfo info);
+    [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)]
+    private static extern int GetWindowLongW(nint hwnd, int index);
+    [DllImport("user32.dll")] private static extern bool IsWindowUnicode(nint hwnd);
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern nint SendMessageTimeoutW(nint hwnd, uint message, nuint wParam, nint lParam,
+        uint flags, uint timeout, out nuint result);
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", ExactSpelling = true)]
+    private static extern nint SendSelectionMessage(nint hwnd, uint message, ref uint start, ref uint end,
+        uint flags, uint timeout, out nuint result);
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", ExactSpelling = true, CharSet = CharSet.Unicode)]
+    private static extern nint SendTextMessage(nint hwnd, uint message, nuint capacity, ref char buffer,
+        uint flags, uint timeout, out nuint result);
+
+    private const uint AbortIfHung = 2, EditTimeoutMs = 15;
+
+    private static nint GetThreadFocus(uint thread)
+    {
+        var info = new GuiThreadInfo { Size = (uint)Marshal.SizeOf<GuiThreadInfo>() };
+        return thread != 0 && GetGUIThreadInfo(thread, ref info) ? info.Focus : 0;
+    }
+
+    private static nint GetFocusedEdit(nint target, uint thread, uint targetPid)
+    {
+        nint focus = GetThreadFocus(thread);
+        return focus != 0 && GetWindowThreadProcessId(focus, out uint pid) != 0 && pid == targetPid &&
+            (focus == target || IsChild(target, focus)) &&
+            string.Equals(GetWindowClassName(focus), "Edit", StringComparison.OrdinalIgnoreCase) ? focus : 0;
+    }
+
+    private static bool IsPasswordOrUnverified(nint edit)
+    {
+        int style = GetWindowLongW(edit, -16 /* GWL_STYLE */);
+        return (style & 0x20 /* ES_PASSWORD */) != 0 || (style == 0 && Marshal.GetLastPInvokeError() != 0) ||
+            SendMessageTimeoutW(edit, 0xD2 /* EM_GETPASSWORDCHAR */, 0, 0, AbortIfHung, EditTimeoutMs, out nuint mask) == 0 ||
+            mask != 0;
+    }
+
+    internal static UiaCapture TryReadSelectionViaEdit(nint target, uint targetThreadId, uint targetPid)
+    {
+        if (targetPid == Environment.ProcessId || GetForegroundWindow() != target)
+            return new(UiaCaptureKind.EmptyOrDisallowed);
+        nint edit = GetFocusedEdit(target, targetThreadId, targetPid);
+        if (edit == 0) return new(UiaCaptureKind.Unavailable);
+        if (IsPasswordOrUnverified(edit)) return new(UiaCaptureKind.EmptyOrDisallowed);
+
+        // The packed result only has 16-bit offsets. User32 marshals the two full DWORDs.
+        uint start = uint.MaxValue, end = uint.MaxValue;
+        if (SendSelectionMessage(edit, 0xB0 /* EM_GETSEL */, ref start, ref end, AbortIfHung, EditTimeoutMs, out _) == 0 ||
+            start == uint.MaxValue || end < start) return new(UiaCaptureKind.Unavailable);
+        if (start == end) return new(UiaCaptureKind.EmptyOrDisallowed);
+        if (end - start > MaxCapturedSelectionLength || !IsWindowUnicode(edit)) return new(UiaCaptureKind.Unavailable);
+
+        // Bound the size of the Edit, then copy only the prefix through the selection end.
+        if (SendMessageTimeoutW(edit, 0x0E /* WM_GETTEXTLENGTH */, 0, 0, AbortIfHung, EditTimeoutMs, out nuint length) == 0 ||
+            length > 256 * 1024 || end > length) return new(UiaCaptureKind.Unavailable);
+        int capacity = (int)end + 1;
+        char[]? rented = null;
+        Span<char> buffer = capacity <= 512 ? stackalloc char[capacity] : (rented = ArrayPool<char>.Shared.Rent(capacity));
+        try
+        {
+            if (SendTextMessage(edit, 0x0D /* WM_GETTEXT */, (nuint)capacity, ref MemoryMarshal.GetReference(buffer),
+                AbortIfHung, EditTimeoutMs, out nuint copied) == 0 || copied != end)
+                return new(UiaCaptureKind.Unavailable);
+            if (GetForegroundWindow() != target || GetThreadFocus(targetThreadId) != edit || IsPasswordOrUnverified(edit))
+                return new(UiaCaptureKind.EmptyOrDisallowed);
+            return UiaCapture.FromRanges(1, new string(buffer[(int)start..(int)end]));
+        }
+        finally
+        {
+            if (rented != null)
+            {
+                buffer[..capacity].Clear();
+                ArrayPool<char>.Shared.Return(rented);
+            }
+        }
     }
 
     internal static async Task<UiaCapture> ReadUiaWithTimeoutAsync(Func<UiaCapture> read, CancellationToken token)
@@ -332,6 +476,7 @@ internal sealed class DesktopInterop : IClipboardTransfer, ISelectionCapture
                 return new(UiaCaptureKind.Unavailable);
             if (!BelongsToFrame(focused, target)) return new(UiaCaptureKind.EmptyOrDisallowed);
         }
+        if (focused.Current.IsPassword) return new(UiaCaptureKind.EmptyOrDisallowed);
         if (!focused.TryGetCurrentPattern(TextPattern.Pattern, out object? obj) || obj is not TextPattern textPattern)
             return new(UiaCaptureKind.Unavailable);
         var ranges = textPattern.GetSelection();
@@ -351,32 +496,51 @@ internal sealed class DesktopInterop : IClipboardTransfer, ISelectionCapture
 
     private static async Task<string?> TryReadSelectionViaCopyAsync(nint target, uint targetPid, CancellationToken token)
     {
-        long waitEnd = Environment.TickCount64 + 280;
-        while (ModifierHeld() && Environment.TickCount64 < waitEnd)
+        if (ModifierHeld())
         {
-            token.ThrowIfCancellationRequested();
-            if (GetForegroundWindow() != target) return null;
-            await Task.Delay(10, token);
+            var wait = Stopwatch.StartNew();
+            using (new HighResTimerScope())
+            {
+                while (ModifierHeld() && wait.ElapsedMilliseconds < 120)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (GetForegroundWindow() != target) return null;
+                    await Task.Delay(PollIntervalMs, token);
+                }
+            }
+            while (ModifierHeld() && wait.ElapsedMilliseconds < 280)
+            {
+                token.ThrowIfCancellationRequested();
+                if (GetForegroundWindow() != target) return null;
+                await Task.Delay(10, token);
+            }
         }
         token.ThrowIfCancellationRequested();
         if (ModifierHeld() || GetForegroundWindow() != target) return null;
 
+        using var timer = new HighResTimerScope();
+        uint thread = GetWindowThreadProcessId(target, out uint pid);
+        if (thread == 0 || pid != targetPid) return null;
+        nint edit = GetFocusedEdit(target, thread, targetPid);
+        if (edit != 0 && IsPasswordOrUnverified(edit)) return null;
+        if (GetForegroundWindow() != target) return null;
         uint beforeSequence = GetClipboardSequenceNumber();
         INPUT[] copy = [Key(0x11), Key(0x43), Key(0x43, up: true), Key(0x11, up: true)];
         if (SendInput((uint)copy.Length, copy, Marshal.SizeOf<INPUT>()) != copy.Length) return null;
 
-        long copyEnd = Environment.TickCount64 + 120;
-        while (GetClipboardSequenceNumber() == beforeSequence && Environment.TickCount64 < copyEnd)
+        var copyWait = Stopwatch.StartNew();
+        while (GetClipboardSequenceNumber() == beforeSequence && copyWait.ElapsedMilliseconds < 120)
         {
             token.ThrowIfCancellationRequested();
             if (GetForegroundWindow() != target) return null;
-            await Task.Delay(10, token);
+            await Task.Delay(PollIntervalMs, token);
         }
         token.ThrowIfCancellationRequested();
         uint copiedSequence = GetClipboardSequenceNumber();
         if (copiedSequence == beforeSequence) return null;
 
-        for (int i = 0; i < 6; i++)
+        copyWait.Restart();
+        do
         {
             token.ThrowIfCancellationRequested();
             if (GetForegroundWindow() != target || GetClipboardSequenceNumber() != copiedSequence) return null;
@@ -385,8 +549,9 @@ internal sealed class DesktopInterop : IClipboardTransfer, ISelectionCapture
                 if (GetForegroundWindow() != target || GetClipboardSequenceNumber() != copiedSequence) return null;
                 return CapturedSelection.IsAllowed(text) ? text : null;
             }
-            await Task.Delay(10, token);
-        }
+            await Task.Delay(PollIntervalMs, token);
+        } while (copyWait.ElapsedMilliseconds < 60);
+        token.ThrowIfCancellationRequested();
         return null;
     }
 
@@ -422,15 +587,31 @@ internal sealed class DesktopInterop : IClipboardTransfer, ISelectionCapture
         return null;
     }
 
+    internal static int GetPasteWaitMilliseconds(int delay, long elapsed, bool ready)
+    {
+        long remaining = delay - elapsed;
+        if (ready) return (int)Math.Max(0, remaining);
+        return (int)Math.Clamp(remaining + 150, 0, PollIntervalMs);
+    }
+
     public async Task<PasteOutcome> PasteAsync(nint target, uint clipboardVersion, nint clipboardOwner,
         int delay, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         if (!CanPasteTo(target)) return PasteOutcome.NoTarget;
+        var elapsed = Stopwatch.StartNew();
         Activate(target);
-        await Task.Delay(delay, token);
-        long end = Environment.TickCount64 + 150;
-        while (ChordHeld() && Environment.TickCount64 < end) await Task.Delay(10, token);
+        // A configured delay may be several seconds. Only its tail needs a precise timer.
+        long coarseWait = delay - elapsed.ElapsedMilliseconds - 35;
+        if (coarseWait > 0) await Task.Delay((int)coarseWait, token);
+        using var timer = new HighResTimerScope();
+        while (true)
+        {
+            bool ready = GetForegroundWindow() == target && !ChordHeld();
+            int wait = GetPasteWaitMilliseconds(delay, elapsed.ElapsedMilliseconds, ready);
+            if (wait == 0) break;
+            await Task.Delay(wait, token);
+        }
         token.ThrowIfCancellationRequested();
         INPUT[] keys = [Key(0x11), Key(0x56), Key(0x56, up: true), Key(0x11, up: true)];
         bool targetReady = !ChordHeld() && CanPasteTo(target) && GetForegroundWindow() == target;

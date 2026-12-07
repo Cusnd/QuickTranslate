@@ -2,7 +2,6 @@ using System;
 using System.ComponentModel;
 using System.Drawing;
 using System.Runtime.InteropServices;
-using System.Windows.Threading;
 
 namespace QuickTranslate.Windows;
 
@@ -19,7 +18,7 @@ internal sealed class TrayHost : IDisposable
     private readonly Func<string> _summonLabel;
     private readonly Action<TrayCommand, nint> _invoke;
     private readonly uint _taskbarCreated;
-    private readonly DispatcherTimer _retry = new() { Interval = TimeSpan.FromSeconds(1) };
+    private const nuint RetryTimer = 0x5154;
     private TrayIcon? _icon;
     private bool _version4, _installed, _disposed;
     private int _retries;
@@ -35,7 +34,6 @@ internal sealed class TrayHost : IDisposable
         _invoke = invoke;
         _taskbarCreated = RegisterWindowMessageW("TaskbarCreated");
         if (_taskbarCreated == 0) throw new Win32Exception();
-        _retry.Tick += Retry;
         _window.MessageReceived += HandleMessage;
         try { RegisterIcon(); }
         catch { Dispose(); throw; }
@@ -45,12 +43,6 @@ internal sealed class TrayHost : IDisposable
     {
         Size = (uint)Marshal.SizeOf<NotifyIconData>(), Window = _window.Handle, Id = IconId, Flags = flags
     };
-
-    private void Retry(object? sender, EventArgs e)
-    {
-        _retry.Stop();
-        RegisterIcon();
-    }
 
     private void RegisterIcon()
     {
@@ -63,11 +55,11 @@ internal sealed class TrayHost : IDisposable
         _installed = Shell_NotifyIconW(NimAdd, ref data) || Shell_NotifyIconW(NimModify, ref data);
         if (!_installed)
         {
-            if (++_retries <= 5) _retry.Start();
+            if (++_retries <= 5) SetTimer(_window.Handle, RetryTimer, 1000, 0);
             return;
         }
         _retries = 0;
-        _retry.Stop();
+        KillTimer(_window.Handle, RetryTimer);
         data = Data();
         data.Version = 4;
         _version4 = Shell_NotifyIconW(NimSetVersion, ref data);
@@ -134,7 +126,12 @@ internal sealed class TrayHost : IDisposable
 
     private void HandleMessage(uint message, nint wParam, nint lParam)
     {
-        if (message == _taskbarCreated)
+        if (message == 0x0113 /* WM_TIMER */ && (nuint)wParam == RetryTimer)
+        {
+            KillTimer(_window.Handle, RetryTimer);
+            if (!_installed) RegisterIcon();
+        }
+        else if (message == _taskbarCreated)
         {
             _rightDownTarget = null;
             _retries = 0;
@@ -226,8 +223,7 @@ internal sealed class TrayHost : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        _retry.Stop();
-        _retry.Tick -= Retry;
+        KillTimer(_window.Handle, RetryTimer);
         _window.MessageReceived -= HandleMessage;
         if (_installed)
         {
@@ -267,6 +263,8 @@ internal sealed class TrayHost : IDisposable
     [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
     private static extern uint RegisterWindowMessageW(string name);
     [DllImport("user32.dll")] private static extern int GetSystemMetricsForDpi(int index, uint dpi);
+    [DllImport("user32.dll")] private static extern nuint SetTimer(nint window, nuint id, uint milliseconds, nint callback);
+    [DllImport("user32.dll")] private static extern bool KillTimer(nint window, nuint id);
     [DllImport("user32.dll")] private static extern uint GetDpiForWindow(nint window);
     [DllImport("user32.dll")] private static extern nint CreatePopupMenu();
     [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]

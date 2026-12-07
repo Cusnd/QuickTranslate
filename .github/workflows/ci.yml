@@ -57,8 +57,8 @@ jobs:
             throw 'QuickTranslate.exe was not produced.'
           }
 
-          $forbidden = Get-ChildItem -Path $outDir -Recurse -File | Where-Object {
-            $_.Name -ieq 'config.json' -or $_.Name -ilike '.env*'
+          $forbidden = Get-ChildItem -Path $outDir -Recurse -File -Force | Where-Object {
+            $_.Name -iin 'config.json', '.portable' -or $_.Name -ilike '.env*'
           }
           if ($forbidden) {
             throw "Unexpected secret/config file in publish output: $($forbidden.FullName -join ', ')"

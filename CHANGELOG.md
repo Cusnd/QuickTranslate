@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-07
+
+### Added
+- **同二进制双角色省内存架构**：默认以纯 Win32 消息循环托盘宿主常驻（零 WPF/D3D9/显卡驱动/输入法模块注入），呼出或打开设置时通过限当前用户的本地命名管道按需驱动 `--ui-worker` 子进程；活跃期保持亚毫秒 IPC 与热开体验，深度空闲 120 秒后子进程自动优雅退出归还全部原生内存与线程（支持 `--in-process` 回退与 `QUICKTRANSLATE_WORKER_IDLE_SECONDS` 环境变量）
+- **持久化用户配置存储**：默认将配置保存至 `%LOCALAPPDATA%\QuickTranslate\config.json`，首次启动自动从程序目录导入旧配置并转换相对密钥路径；支持 `.portable` 便携标记、`QUICKTRANSLATE_CONFIG_PATH` / `QUICKTRANSLATE_CONFIG_DIR` 覆盖与配置版本保护
+- 默认系统提示词新增 `|||` 语境/语气分隔符及中式英语/中英混排意图重写支持
+
+### Changed
+- **热开响应全面提速**：移除原本多层人为帧栅栏与 `DwmFlush` 等待，隐藏态清理分层窗口表面后直接以平滑首帧呈现，实测热开到桌面可见延迟从 ~89 ms 降至 ~13 ms
+- **流式渲染与笔记本节能优化**：增量维护预览文本长度与非空白状态，消除流式期间反复读取 `TextBox.Text` 引发的全文拷贝与 `GetRectFromCharacterIndex` 布局风暴；首 token 改为 `Render` 优先级即时刷新（~14 ms → ~0.5 ms）；将呼吸点/流光/光标装饰限制在 30 Hz 节拍，等待与流式阶段 CPU 与渲染唤醒显著下降
+- **按需阴影烘焙与样式拆分**：`ShadowNineSlice` 改为同步仅烘焙当前命中的 1 档、其余 5 档后台异步预热冻结，大幅降低首开与跨 DPI 切换卡顿；移除 `Theme.xaml` 重复调色板合并，并将设置页专用样式拆至按需加载的 `Themes/SettingsTheme.xaml`
+- **选区捕获、粘贴与 SSE 流解析提速**：新增标准 Win32 `Edit` 限时极速选区通道（自动拦截密码框），在复制/粘贴短窗内启用高精度计时器并重叠焦点与组合键释放等待；SSE 单行事件改用 `Utf8JsonReader` 零对象树解析，并启用 HTTP/2 连接复用
+
+### Fixed
+- 修复冷开浮窗第一键直接输入中文拼音时因 WPF 文本服务尚未挂载触发 `TextStore.GrantLock` 崩溃的问题
+- 修复退出动画期间再次按下热键误触发二次选区捕获、以及等待选区期间切换前台窗口导致目标窗口被篡改的竞态问题
+- 修复 `build.bat` 与发布工作流对 `.portable` 及本地配置文件的排除和备份保护
+
 ## [1.1.0] - 2026-12-06
 
 ### Changed

@@ -1,4 +1,6 @@
 using System.IO;
+using System.Net;
+using System.Net.Http;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
@@ -112,7 +114,7 @@ internal static partial class Program
         }
 
         CheckThemeSaveAndCancel(config, dir, shortcuts);
-        await CheckCredentialSettings(config.EnvFilePath, dir, shortcuts);
+        await CheckCredentialSettings(Path.GetFileName(config.EnvFilePath), dir, shortcuts);
     }
 
     private static void CheckCaptionFits(ComboBox combo, string text)
@@ -207,9 +209,9 @@ internal static partial class Program
     }
 
     private static SettingsWindow ShowOffscreenSettings(AppConfig config, IHotkeyAvailability shortcuts, bool? startup,
-        Func<AppConfig, bool?, string?> save, Action<string>? previewTheme = null)
+        Func<AppConfig, bool?, string?> save, Action<string>? previewTheme = null, string? configDirectory = null)
     {
-        var window = new SettingsWindow(config, shortcuts, startup, save, previewTheme)
+        var window = new SettingsWindow(config, shortcuts, startup, save, previewTheme, configDirectory)
         {
             WindowStartupLocation = WindowStartupLocation.Manual, Left = -32000, Top = -32000,
             ShowActivated = false, ShowInTaskbar = false
@@ -221,12 +223,12 @@ internal static partial class Program
     private static async Task CheckCredentialSettings(string envPath, string dir, IHotkeyAvailability shortcuts)
     {
         var store = new ConfigService(Path.Combine(dir, "credential-settings.json"));
-        File.WriteAllText(store.FilePath, new JsonObject { ["envFilePath"] = envPath }.ToJsonString());
+        File.WriteAllText(store.FilePath, new JsonObject { ["envFilePath"] = envPath, ["extraSetting"] = 42 }.ToJsonString());
         SettingsWindow Open() => ShowOffscreenSettings(store.Load(), shortcuts, null, (updated, _) =>
         {
             store.Save(updated);
             return null;
-        });
+        }, configDirectory: store.DirectoryPath);
         static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         AppConfig SaveAndReload(SettingsWindow window)
         {
@@ -253,6 +255,13 @@ internal static partial class Program
             Check(settings.EnvPathPanel.IsVisible && !settings.DirectKeyPanel.IsVisible);
             Equal(envPath, settings.PathField.Text);
             await Until(() => settings.KeyStatus.Text == "已检测到 DEEPSEEK_API_KEY");
+            using var http = new HttpClient(new Handler((request, _) =>
+            {
+                Equal("fixture-one", request.Headers.Authorization?.Parameter);
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Hello + Done) });
+            }));
+            var client = new DeepSeekClient(http, store.DirectoryPath);
+            Equal("Hello", await Gather(client.TranslateAsync(store.Load(), "你好", default)));
 
             settings.PathField.Text = "  " + envPath + "  ";
             Equal("检测中…", settings.KeyStatus.Text);
@@ -289,6 +298,7 @@ internal static partial class Program
             var saved = SaveAndReload(settings);
             CheckSavedKey(saved, key);
             Equal(envPath, saved.EnvFilePath);
+            Equal(42, (int?)JsonNode.Parse(File.ReadAllText(store.FilePath))!["extraSetting"]);
 
             settings = Open();
             Equal("direct", settings.KeySourceField.SelectedValue);

@@ -22,9 +22,13 @@ internal static partial class Program
             return await SmokeInjection(args.Length == 2 ? args[1] : "");
         if (args is ["--clipboard"])
             return await RunTests([("Real clipboard sequence with a hidden owner window", () => OnStaDispatcher(ClipboardSequence))]);
+        if (args is ["--interop"])
+            return await RunTests([("External Win32 Edit fast-path, password guard and paste readiness", CheckInteropAndSsePerf)]);
+        if (args is ["--worker"])
+            return await RunTests([("Split-role Win32 host and auto-exiting WPF UI worker lifecycle", CheckWorkerLifecycle)]);
         if (args.Length != 0)
         {
-            Console.Error.WriteLine("Usage: QuickTranslate.Tests [--live [env-file] | --live-injection [env-file] | --clipboard]");
+            Console.Error.WriteLine("Usage: QuickTranslate.Tests [--live [env-file] | --live-injection [env-file] | --clipboard | --interop | --worker]");
             return 2;
         }
 
@@ -47,6 +51,11 @@ internal static partial class Program
             ("Spring motion converges independently of refresh rate and preserves retarget velocity", () => Sync(SpringPhysics)),
             ("Fixed canvases pick an anchor edge and fit compact and negative-coordinate displays", () => Sync(DirectionalCanvas)),
             ("Config supplies defaults and round-trips atomically", () => WithFiles(Config)),
+            ("Config paths honor overrides, portable mode and the Windows profile", () => WithFiles(ConfigPaths)),
+            ("Legacy import preserves bytes and rebases relative credential paths", () => WithFiles(LegacyImport)),
+            ("Config recovery preserves damaged and locked files and retries failed writes", () => WithFiles(ConfigRecovery)),
+            ("Concurrent first launches all load the published winner", () => WithFiles(ConcurrentConfigCreation)),
+            ("Config versions protect newer files and round-trip unknown properties", () => WithFiles(ConfigVersions)),
             ("Generated JSON retains partial config defaults and exact config/request encodings", () => WithFiles(GeneratedJson)),
             ("Config normalizes credential sources and persists only the protected key", () => WithFiles(CredentialConfig)),
             ("Embedded tray artwork selects five sizes and creates owned native icons", () => Sync(TrayArtwork)),
@@ -67,7 +76,8 @@ internal static partial class Program
             ("A timed-out UIA provider keeps its single worker slot until it returns", UiaWorkerLimit),
             ("Clipboard reads stop at the allocation, first NUL and selection length limit", () => Sync(BoundedClipboardRead)),
             ("Startup matches only the quoted current executable", () => Sync(StartupCommand)),
-            ("Offscreen popup and Settings handle edits, retries, paste outcomes, configuration repair and shortcut recording", () => WithFiles(PopupFlow))
+            ("Offscreen popup and Settings handle edits, retries, paste outcomes, configuration repair and shortcut recording", () => WithFiles(PopupFlow)),
+            ("SSE single-line framing, zero-alloc clipboard normalization and paste wait scheduling", CheckSseAndPasteWaitUnits)
         };
         return await RunTests(cases);
     }
@@ -315,6 +325,18 @@ internal static partial class Program
             Equal(original with { Model = expected }, store.Load());
             Equal(saved, File.ReadAllText(store.FilePath));
         }
+        foreach (var (prompt, expectedPrompt) in new[]
+        {
+            (AppConfig.LegacyDefaultPrompt, AppConfig.DefaultPrompt),
+            ("Custom prompt stays untouched", "Custom prompt stays untouched")
+        })
+        {
+            var original = new AppConfig { SystemPrompt = prompt };
+            store.Save(original);
+            string saved = File.ReadAllText(store.FilePath);
+            Equal(original with { SystemPrompt = expectedPrompt }, store.Load());
+            Equal(saved, File.ReadAllText(store.FilePath));
+        }
         return Task.CompletedTask;
     }
     private static async Task ConfigFailure(string dir)
@@ -439,6 +461,7 @@ internal static partial class Program
         Equal("translate_input_".Length + 8, usedTag.Length);
         Check(!spoof.Contains(usedTag, StringComparison.OrdinalIgnoreCase));
         Check(spoofedMessages[0].Content.Contains($"<{usedTag}>", StringComparison.Ordinal));
+        Check(spoofedMessages[0].Content.Contains("|||", StringComparison.Ordinal));
         Check(spoofedMessages[1].Content.Contains($"<{usedTag}>", StringComparison.Ordinal));
         Check(spoofedMessages[3].Content.Contains($"</{usedTag}>", StringComparison.Ordinal));
         Check(spoofedMessages[3].Content.Contains(spoof, StringComparison.Ordinal));

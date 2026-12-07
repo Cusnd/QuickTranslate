@@ -156,6 +156,14 @@ internal static partial class Program
 
     private static void ShadowCache()
     {
+        var shell = new ShadowNineSlice();
+        System.Windows.Media.VisualTreeHelper.SetRootDpi(shell, new System.Windows.DpiScale(1.75, 1.75));
+        shell.SetCard(new System.Windows.Rect(64, 48, 384, 80));
+        Equal(1, shell.CachedProfiles);
+        shell.SetCard(new System.Windows.Rect(64, 48, 384, 81));
+        Equal(1, shell.CachedProfiles);
+        shell.SetCard(new System.Windows.Rect(64, 48, 384, 144));
+        Equal(2, shell.CachedProfiles);
         // Displace entries populated by the real monitor before checking FIFO order.
         foreach (int dpi in new[] { 96, 104, 112 }) ShadowNineSlice.TemplateForDpi(dpi);
         var first = ShadowNineSlice.TemplateForDpi(120);

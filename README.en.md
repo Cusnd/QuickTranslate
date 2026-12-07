@@ -43,7 +43,7 @@ Grab the latest Windows 10/11 (x64) package from [GitHub Releases](https://githu
 | `QuickTranslate-*-win-x64-framework-dependent.zip` | **Lightweight portable edition** (~few hundred KB) | Yes — [.NET 8 Windows Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0) |
 
 > [!TIP]
-> 1. Extract the archive to a **writable directory** before launching `QuickTranslate.exe` (`config.json` is stored next to the executable).
+> 1. Extract the archive and launch `QuickTranslate.exe`. Both editions save settings in your Windows user profile by default.
 > 2. Verify archive integrity with `SHA256SUMS.txt` included in each release.
 > 3. Because release binaries are not commercially code-signed, Windows Defender SmartScreen may prompt on first launch — click **More info** → **Run anyway**.
 
@@ -55,7 +55,7 @@ Double-click the tray icon (or right-click → **Settings…**) and pick an **AP
 - **Read from `.env` file** (default for fresh installs and legacy configs): See [.env.example](.env.example). Define `DEEPSEEK_API_KEY` in `.env.local`. Leaving the path blank defaults to `.env.local` on your Windows Desktop, or specify a custom file path. Blank lines, `#` comments, `export`, and single/double quotes are supported, and the file is re-read on every translation. Switching back to `.env` mode removes any previously stored direct key from `config.json`.
 
 > [!WARNING]
-> Never share your generated `config.json` or any `.env*` file when distributing the app folder.
+> Share the clean release archive. A local installation or build backup can contain personal settings, encrypted credentials, and plaintext key files.
 
 ## Shortcuts & Interactions
 
@@ -70,6 +70,8 @@ Double-click the tray icon (or right-click → **Settings…**) and pick an **AP
 | Copy only | Copy the finished translation to the clipboard while keeping the popup open for edits |
 
 > **Reserved combinations**: `Ctrl+C`, `Ctrl+V`, `Ctrl+R`, and `Shift+Enter` cannot be bound as the global hotkey.
+>
+> **Chinglish & Context Hints**: The default prompt accepts Chinese, mixed Chinese-English, or rough Chinglish and rewrites from the speaker's underlying intent into natural American English (instead of literal translation or light grammar polishing). Append `|||` followed by a tone or context note (for example, `I am thinking abot why you are 痴迷于 没有实际价值的事情|||joking tone`) to guide phrasing—neither `|||` nor the note appears in the output.
 
 ## Settings & Configuration
 
@@ -78,7 +80,10 @@ Right-click the tray icon to summon translation, open Settings, open `config.jso
 - **API & Model**: Defaults to `https://api.deepseek.com` (accepts HTTPS endpoints or local loopback HTTP such as `http://localhost`), model `deepseek-flash`, temperature `0.5`, and paste delay `90 ms`. Legacy configs targeting the official DeepSeek origin with `deepseek-chat` migrate in memory to `deepseek-flash`.
 - **Reasoning Effort (`reasoningEffort`)**: Defaults to `"none"` (off, fastest). Also supports `low`, `high`, `max`, or server default (saved as empty string, omitting `reasoning_effort` from the API payload).
 - **Theme (`theme`)**: Defaults to `system` (follows Windows app theme), or fixed `light` / `dark`. Preview updates immediately in Settings and reverts on cancel.
-- **Config File & Recovery**: Stored as `config.json` next to `QuickTranslate.exe`. Manual edits apply on restart. If the file is corrupted, translation pauses until repaired via Settings.
+- The default config is `%LOCALAPPDATA%\QuickTranslate\config.json`. On the first launch without a profile file, QuickTranslate imports `config.json` from beside the running executable. The original stays in place, so deleting the profile file can import it again. To migrate from an older installation, run the updated executable once in that installation directory.
+- To use portable storage, create an empty file named `.portable` beside the executable in a writable directory. For a separate configuration, set `QUICKTRANSLATE_CONFIG_PATH` to an absolute `.json` file or `QUICKTRANSLATE_CONFIG_DIR` to an absolute directory. The file override takes priority over the directory override, followed by the marker and then the user profile. Only profile mode imports legacy settings.
+- Relative credential paths resolve from the active config directory. Import converts an old relative path to its absolute location. Keep that key file there or update its path in Settings. A blank path still uses the Windows Desktop.
+- Manual edits take effect on restart. If a config is damaged, use the tray to open the affected file or save a repair in Settings. A repaired legacy config is saved to the profile. A newer schema requires upgrading QuickTranslate before translating or saving.
 - **Launch at Startup**: Off by default; managed via the current user's Registry `Run` key (matched strictly against the quoted current executable path).
 
 ## Building from Source & Testing
@@ -100,7 +105,7 @@ cmd /c build.bat
 cmd /c run.bat
 ```
 
-`build.bat` stops any running `QuickTranslate.exe` from `dist\` and backs up non-publish local files (such as `config.json`) into a timestamped folder under `dist-backups\`.
+`build.bat` stops the executable running from this checkout’s `dist\`, publishes into a fresh staging directory, and updates the shipped files in `dist\`. Local files, including `config.json`, credential files, and `.portable`, stay in place. The script also copies local files to a timestamped folder under `dist-backups\`. Keep both directories private.
 
 ### Build Self-Contained Single-File Binary
 

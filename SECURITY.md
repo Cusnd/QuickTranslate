@@ -25,8 +25,10 @@ QuickTranslate 在本地运行，直接与用户配置的 API 端点通信，不
 
 - **API Key 保护**：
   - 「直接填写 API Key」模式使用 Windows 当前用户作用域的 **DPAPI** 加密，仅密文写入 `config.json`，换设备或 Windows 账户后无法解密。
-  - 「从 `.env` 文件读取」模式仅在发起翻译请求时按需读取，不会将明文密钥复制到 `config.json`。
-  - 本地打包与 CI 发布流程均会排除 `config.json` 与 `.env*` 文件。
+  - 「从 `.env` 文件读取」模式在设置中检测密钥，并在每次翻译时读取。配置中只记录文件路径。
+  - 默认配置位于 `%LOCALAPPDATA%\QuickTranslate\config.json`。该文件缺失时会导入可执行文件旁的旧 `config.json`，保留旧文件和密钥文件。迁移直接保留 DPAPI 密文。删除用户配置后，保留的旧文件可能再次被导入。
+  - 在程序旁创建 `.portable` 可启用便携配置。`QUICKTRANSLATE_CONFIG_PATH`（绝对 `.json` 文件）优先于 `QUICKTRANSLATE_CONFIG_DIR`（绝对目录），两者都优先于便携标记。请为这些位置选择仅可信用户可写的目录，配置中的 API 地址决定密钥和原文的接收方。
+  - 本地 `build.bat` 从干净的暂存目录更新程序，在 `dist\` 保留本地文件，并将非发布文件备份到 `dist-backups\`。分享程序请使用发布压缩包。运行目录和备份可能含个人配置、DPAPI 密文或明文密钥。发布包排除 `config.json`、`.env*` 和 `.portable`。
 - **网络与凭据边界**：
   - 仅允许 `https://` API 地址（以及用于本地调试的回环地址 `http://localhost` / `http://127.0.0.1`），拒绝带 URL 凭据、查询参数或片段的地址。
   - 禁用带 Authorization 头请求的自动 HTTP 重定向（如 307/308），防止凭据被转发到第三方域名。

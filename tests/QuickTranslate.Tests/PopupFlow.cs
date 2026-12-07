@@ -103,10 +103,23 @@ internal static partial class Program
             finally { popup.SourceBox.PreviewGotKeyboardFocus -= ObserveFocus; }
             Check(requestedEditorFocus && requests == 0 && popup.PreviewHost.Visibility == Visibility.Collapsed);
 
-            const string configWarning = "config.json 无效，请先打开设置修复或保存配置。";
+            string configPath = Path.Combine(dir, "config.json");
+            const string newer = """{"configVersion":2,"apiKeySource":{"newFormat":true}}""";
+            app.SaveConfig(config);
+            File.WriteAllText(configPath, newer);
+            await Reject<ConfigUpgradeRequiredException>(() => Sync(() => app.SaveConfig(config)));
+            Equal(AppConfig.UpgradeMessage, app.LoadConfig());
+            Equal(AppConfig.UpgradeMessage, app.SaveSettings(config, true));
+            await Reject<InvalidDataException>(() => Sync(() => app.SaveConfig(config)), AppConfig.UpgradeMessage);
+            popup.SourceBox.Text = "私密草稿";
+            Check(Enter(Keyboard.PreviewKeyDownEvent));
+            Equal(AppConfig.UpgradeMessage, popup.Status.Text);
+            Check(requests == 0 && File.ReadAllText(configPath) == newer);
+
+            string configWarning = $"配置文件「{configPath}」无效，请从托盘打开检查或在设置中保存修复。";
             foreach (string damaged in new[] { "{", """{"hotkey":"Ctrl+V"}""" })
             {
-                File.WriteAllText(Path.Combine(dir, "config.json"), damaged);
+                File.WriteAllText(configPath, damaged);
                 Equal(configWarning, app.LoadConfig());
                 popup.SourceBox.Text = "私密草稿";
                 Check(Enter(Keyboard.PreviewKeyDownEvent));
@@ -392,6 +405,8 @@ internal static partial class Program
             popup.Dismiss(false, immediate: true);
             await CheckSilkPopup(popup);
             await CheckBufferedStreamAndReducedMotion(config, app);
+            await CheckHotkeyReentry(app, config);
+            await CheckColdRenderOnDispatcher(dir);
             await CheckSettings(config, dir);
             NativeWindowAndWorkArea();
             ShadowCache();

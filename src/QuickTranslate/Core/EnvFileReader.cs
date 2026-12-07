@@ -5,15 +5,15 @@ namespace QuickTranslate.Core;
 
 internal static class EnvFileReader
 {
-    public static string ResolvePath(string? path) => string.IsNullOrWhiteSpace(path)
+    public static string ResolvePath(string? path, string? configDirectory = null) => string.IsNullOrWhiteSpace(path)
         ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), ".env.local")
-        : Path.GetFullPath(path, AppContext.BaseDirectory);
+        : Path.GetFullPath(path, configDirectory ?? AppContext.BaseDirectory);
 
-    public static string? ReadKey(string? path)
+    public static string? ReadKey(string? path, string? configDirectory = null)
     {
         try
         {
-            foreach (string raw in File.ReadLines(ResolvePath(path)))
+            foreach (string raw in File.ReadLines(ResolvePath(path, configDirectory)))
             {
                 string line = raw.Trim();
                 if (line.StartsWith("export", StringComparison.Ordinal) && line.Length > 6 && char.IsWhiteSpace(line[6]))

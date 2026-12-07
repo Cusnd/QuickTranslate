@@ -43,7 +43,7 @@
 | `QuickTranslate-*-win-x64-framework-dependent.zip` | **轻量便携版**（体积仅数百 KB） | 需要 [.NET 8 Windows Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0) |
 
 > [!TIP]
-> 1. 请将压缩包解压到**可写目录**后再双击 `QuickTranslate.exe` 运行（程序会在可执行文件同目录读写 `config.json`）。
+> 1. 请先解压压缩包，再双击 `QuickTranslate.exe`。两个版本默认都将设置保存在当前 Windows 用户的配置目录。
 > 2. 下载后可通过 `SHA256SUMS.txt` 校验压缩包完整性。
 > 3. 本项目目前未购买商业代码签名证书，首次启动如遇 Windows Defender SmartScreen 提示，点击「更多信息」→「仍要运行」即可。
 
@@ -55,7 +55,7 @@
 - **从 `.env` 文件读取**（新安装和旧配置默认）：参考 [.env.example](.env.example)，在 `.env.local` 中设置 `DEEPSEEK_API_KEY`。路径留空时默认读取 Windows 桌面的 `.env.local`，也可指定其他路径。支持空行、注释、`export` 前缀与单/双引号；每次翻译都会重新读取文件。切换回此方式并保存后，先前直接填写的密文会从配置中清除。
 
 > [!WARNING]
-> 程序运行后会在同目录生成个人 `config.json`。向他人分发或备份前，**请勿包含** `config.json` 或任何 `.env*` 密钥文件。
+> 分享程序时请使用原始发布压缩包。本地运行目录和构建备份可能包含个人配置、密文或明文密钥文件。
 
 ## 快捷键与交互
 
@@ -70,6 +70,8 @@
 | 仅复制 | 复制预览区中已完成的译文，不关闭浮窗，可继续编辑原文 |
 
 > **保留组合键**：`Ctrl+C`、`Ctrl+V`、`Ctrl+R` 和 `Shift+Enter` 为保留键，不能设为全局快捷键。
+>
+> **语境与中式英语提示**：默认提示词支持直接输入中文、中英混排或 Chinglish（按真实表达意图地道重写，而非逐字直译或机械润色）；如需补充语境或语气，可在原文后加 `|||` 说明（例如 `I am thinking abot why you are 痴迷于 没有实际价值的事情|||开玩笑的语气`），`|||` 及其后内容仅作语境参考，不会出现在译文中。
 
 ## 设置与配置文件
 
@@ -78,7 +80,10 @@
 - **模型与参数**：默认 API 地址为 `https://api.deepseek.com`（支持任意 OpenAI 兼容 HTTPS 接口及本地 `http://localhost` 调试接口），默认模型为 `deepseek-flash`，Temperature 为 `0.5`，粘贴延迟为 `90` 毫秒。旧配置中官方 DeepSeek 地址下的 `deepseek-chat` 会在加载时自动迁移为 `deepseek-flash`。
 - **推理强度（`reasoningEffort`）**：默认为「关闭（最快，默认）」（`"none"`），也可选 `low` / `high` / `max`；选择「跟随服务端默认」会保存为空字符串并在请求中省略 `reasoning_effort` 字段。
 - **外观主题（`theme`）**：默认跟随 Windows 应用主题（`system`），也可固定为浅色（`light`）或深色（`dark`）。设置界面切换后立即预览，保存生效，取消则恢复原主题。
-- **配置存储与修复**：`config.json` 位于可执行文件旁，手动编辑后重启生效。若配置文件损坏，翻译会暂停并提示，从托盘打开设置重新保存即可修复。
+- 默认配置位于 `%LOCALAPPDATA%\QuickTranslate\config.json`。该文件不存在时，程序会从当前可执行文件旁导入旧 `config.json`，并保留原件。删除用户配置后，下次启动可能再次导入。升级旧安装时，可先在原安装目录运行一次新版程序。
+- 需要便携配置时，在可写的程序目录创建名为 `.portable` 的空文件。也可用 `QUICKTRANSLATE_CONFIG_PATH` 指定绝对 `.json` 文件路径，或用 `QUICKTRANSLATE_CONFIG_DIR` 指定绝对目录。优先顺序为文件变量、目录变量、便携标记、用户配置。仅默认用户配置会导入旧文件。
+- 相对密钥路径以当前配置文件所在目录为基准。导入时会把旧相对路径转换为指向原位置的绝对路径。移动密钥文件后请更新设置。留空仍读取 Windows 桌面的 `.env.local`。
+- 手动编辑配置后重启生效。配置损坏时，可从托盘打开出错的文件检查，或从设置保存修复。修复旧配置会写入用户配置目录。遇到更高的配置版本时，请先升级程序再翻译或保存。
 - **开机自启**：默认关闭，通过当前用户注册表 `Run` 项管理（仅匹配带引号的当前可执行文件路径）。
 - **粘贴保护**：若焦点已切换或系统阻止模拟输入，可手动 `Ctrl+V` 粘贴；若期间其他程序改写了剪贴板，请重新复制译文。
 
@@ -102,7 +107,7 @@ cmd /c build.bat
 cmd /c run.bat
 ```
 
-`build.bat` 会先停止当前目录正在运行的 `QuickTranslate.exe`，并将旧 `dist\` 中的个人配置等非发布文件自动备份至 `dist-backups\` 下的时间戳目录。如需沿用原设置，可在启动前将备份的 `config.json` 复制回 `dist\`。
+`build.bat` 会停止本仓库 `dist\` 中运行的程序，在新的暂存目录发布，再更新 `dist\` 中的程序文件。个人配置、密钥文件和 `.portable` 标记保留在原位置。脚本也会将本地非发布文件复制到 `dist-backups\` 下的时间戳目录。请妥善保管这两个目录。
 
 ### 构建免安装单文件版
 
